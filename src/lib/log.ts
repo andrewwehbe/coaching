@@ -22,11 +22,30 @@ function emit(level: 'info' | 'warn' | 'error', event: string, fields: Fields) {
   else console.log(line);
 }
 
+// Supabase's PostgrestError is a plain { message, code, details, hint }
+// object in some versions, so String(err) printed "[object Object]" and hid
+// the real Postgres error. Pull those fields from any object-shaped error.
 function errFields(err: unknown): Fields {
-  if (err instanceof Error) {
-    return { err: err.message, stack: err.stack };
+  if (err !== null && typeof err === 'object') {
+    const e = err as Record<string, unknown>;
+    const out: Fields = {
+      err: typeof e.message === 'string' ? e.message : safeJson(err),
+    };
+    for (const k of ['code', 'details', 'hint'] as const) {
+      if (e[k] != null && e[k] !== '') out[k] = e[k];
+    }
+    if (err instanceof Error) out.stack = err.stack;
+    return out;
   }
   return { err: String(err) };
+}
+
+function safeJson(v: unknown): string {
+  try {
+    return JSON.stringify(v);
+  } catch {
+    return String(v);
+  }
 }
 
 export const log = {
