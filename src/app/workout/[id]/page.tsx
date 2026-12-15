@@ -121,6 +121,59 @@ export default async function WorkoutPage(props: { params: Params }) {
     nameKeys
   );
 
+  // Prior-session sets. We anchor on the most recent COMPLETED workout for
+  // this same day_id (not just any workout where the exercise appeared):
+  // that matches what the client trained last time on this day and avoids
+  // mixing in stray sets from a different split. The "all" logger pre-fills
+  // from these; the set logger shows them as "Last time" and hands them to
+  // voice logging ("same as last time").
+  const { data: priorWorkout } = await supa
+    .from('workouts')
+    .select('id')
+    .eq('client_id', clientId)
+    .eq('day_id', workout.day_id)
+    .not('completed_at', 'is', null)
+    .neq('id', workout.id)
+    .order('completed_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  type PriorLog = {
+    exercise_id: string;
+    exercises: { name_key: string } | { name_key: string }[];
+    sets: LoggedSetRow[];
+  };
+  const priorByNameKey = new Map<string, LoggedSetRow[]>();
+  const priorByExerciseId = new Map<string, LoggedSetRow[]>();
+  if (priorWorkout) {
+    const { data: priorLogs } = (await supa
+      .from('exercise_logs')
+      .select(`
+        exercise_id,
+        exercises:exercises!inner(name_key),
+        sets(set_number, weight, unit, reps, rir, cardio_minutes, video_url, notes)
+      `)
+      .eq('workout_id', priorWorkout.id)
+      .eq('status', 'completed')) as { data: PriorLog[] | null };
+    for (const l of priorLogs ?? []) {
+      const nameKey = Array.isArray(l.exercises) ? l.exercises[0]?.name_key : l.exercises?.name_key;
+      const sets = (l.sets ?? []).slice().sort((a, b) => a.set_number - b.set_number);
+      if (nameKey) priorByNameKey.set(nameKey, sets);
+      priorByExerciseId.set(l.exercise_id, sets);
+    }
+  }
+  const priorFor = (ex: { id: string; name_key: string }) =>
+    (priorByExerciseId.get(ex.id) ?? priorByNameKey.get(ex.name_key) ?? []).map((s) => ({
+      setNumber: s.set_number,
+      weight: s.weight,
+      unit: s.unit,
+      reps: s.reps,
+      rir: s.rir,
+      cardioMinutes: s.cardio_minutes,
+      videoUrl: s.video_url,
+      notes: s.notes,
+    }));
+
   const states: ExerciseState[] = (exercises ?? []).map((ex) => {
     const log = (logs ?? []).find((l) => l.exercise_id === ex.id) ?? null;
     const best = bestByKey.get(ex.name_key) ?? null;
@@ -163,64 +216,14 @@ export default async function WorkoutPage(props: { params: Params }) {
         videoUrl: s.video_url,
         notes: s.notes,
       })),
+      priorSets: priorFor(ex),
     };
   });
 
   if (logMode === 'all') {
-    // Fetch prior-session sets. We anchor on the most recent COMPLETED workout
-    // for this same day_id (not just any workout where the exercise appeared) —
-    // that matches what the client trained last time on this day and avoids
-    // mixing in stray sets from a different split.
-    const { data: priorWorkout } = await supa
-      .from('workouts')
-      .select('id')
-      .eq('client_id', clientId)
-      .eq('day_id', workout.day_id)
-      .not('completed_at', 'is', null)
-      .neq('id', workout.id)
-      .order('completed_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    type PriorLog = {
-      exercise_id: string;
-      exercises: { name_key: string } | { name_key: string }[];
-      sets: LoggedSetRow[];
-    };
-    const priorByNameKey = new Map<string, LoggedSetRow[]>();
-    const priorByExerciseId = new Map<string, LoggedSetRow[]>();
-    if (priorWorkout) {
-      const { data: priorLogs } = (await supa
-        .from('exercise_logs')
-        .select(`
-          exercise_id,
-          exercises:exercises!inner(name_key),
-          sets(set_number, weight, unit, reps, rir, cardio_minutes, video_url, notes)
-        `)
-        .eq('workout_id', priorWorkout.id)
-        .eq('status', 'completed')) as { data: PriorLog[] | null };
-      for (const l of priorLogs ?? []) {
-        const nameKey = Array.isArray(l.exercises) ? l.exercises[0]?.name_key : l.exercises?.name_key;
-        const sets = (l.sets ?? []).slice().sort((a, b) => a.set_number - b.set_number);
-        if (nameKey) priorByNameKey.set(nameKey, sets);
-        priorByExerciseId.set(l.exercise_id, sets);
-      }
-    }
-
     const allStates: ExerciseStateAll[] = (exercises ?? []).map((ex) => {
       const log = (logs ?? []).find((l) => l.exercise_id === ex.id) ?? null;
-      const priorRaw =
-        priorByExerciseId.get(ex.id) ?? priorByNameKey.get(ex.name_key) ?? [];
-      const prior = priorRaw.map((s) => ({
-        setNumber: s.set_number,
-        weight: s.weight,
-        unit: s.unit,
-        reps: s.reps,
-        rir: s.rir,
-        cardioMinutes: s.cardio_minutes,
-        videoUrl: s.video_url,
-        notes: s.notes,
-      }));
+      const prior = priorFor(ex);
       return {
         id: ex.id,
         name: ex.name,

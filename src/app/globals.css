@@ -204,3 +204,187 @@ input[type="number"] {
 /* Horizontal pill rows that should scroll without showing a bar. */
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+/* ---------------------------------------------------------------------
+   v1 redesign primitives (approved 2026-12, app-redesign/v1/screens.html).
+   Same brand tokens; adds frosted glass, glowing green buttons and big
+   tabular numbers. In the components layer so Tailwind utilities still
+   override them. Used by the in-workout logger first.
+   --------------------------------------------------------------------- */
+@layer components {
+  /* Frosted glass card. */
+  .glass {
+    background: rgba(16, 24, 26, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 18px;
+    -webkit-backdrop-filter: blur(18px);
+    backdrop-filter: blur(18px);
+    box-shadow:
+      0 1px 0 rgba(255, 255, 255, 0.04) inset,
+      0 20px 40px -20px rgba(0, 0, 0, 0.6);
+  }
+  /* Denser glass for sheets that sit over content. */
+  .glass-sheet {
+    background: rgba(12, 18, 20, 0.86);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 28px;
+    -webkit-backdrop-filter: blur(22px);
+    backdrop-filter: blur(22px);
+    box-shadow:
+      0 1px 0 rgba(255, 255, 255, 0.05) inset,
+      0 -30px 80px -30px rgba(0, 0, 0, 0.8);
+  }
+
+  /* Small uppercase letter-spaced label. */
+  .lab {
+    font-size: 10px;
+    line-height: 1.4;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: var(--faint);
+    font-weight: 500;
+  }
+
+  /* Geist tabular numbers, tight. */
+  .num {
+    font-family: var(--font-geist-sans), system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+  }
+
+  /* Serif display (the Georgia fallback is the established look). */
+  .serif {
+    /* Same stack as --font-display (Boska never loads; see the top). */
+    font-family: ui-serif, Georgia, serif;
+    font-weight: 400;
+    letter-spacing: -0.01em;
+  }
+
+  /* Glowing green primary button. */
+  .btn-glow {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 54px;
+    border-radius: 14px;
+    background: var(--primary);
+    color: #04110a;
+    font-weight: 600;
+    font-size: 16px;
+    box-shadow: 0 10px 30px -8px rgba(34, 197, 94, 0.55);
+    transition: background-color 150ms, box-shadow 150ms, opacity 150ms, transform 120ms;
+  }
+  .btn-glow:hover { background: var(--primary-hi); }
+  .btn-glow:active { background: var(--primary-press); transform: scale(0.99); }
+  .btn-glow:disabled { opacity: 0.4; box-shadow: none; }
+
+  /* Quiet glass button that sits next to .btn-glow. */
+  .btn-glass {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    color: var(--text);
+    font-weight: 600;
+    transition: background-color 150ms, opacity 150ms;
+  }
+  .btn-glass:hover { background: rgba(255, 255, 255, 0.08); }
+  .btn-glass:active { background: rgba(255, 255, 255, 0.11); }
+  .btn-glass:disabled { opacity: 0.35; }
+
+  /* Pill chip, green by default; .chip-sky for coach/target accents. */
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 10px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    background: rgba(34, 197, 94, 0.14);
+    color: var(--primary-hi);
+    border: 1px solid rgba(34, 197, 94, 0.25);
+  }
+  .chip-sky {
+    background: rgba(125, 211, 252, 0.1);
+    color: var(--accent);
+    border-color: rgba(125, 211, 252, 0.28);
+  }
+  .chip-warn {
+    background: rgba(251, 191, 36, 0.1);
+    color: var(--warn);
+    border-color: rgba(251, 191, 36, 0.3);
+  }
+
+  /* Solid green check dot. */
+  .check-dot {
+    width: 22px;
+    height: 22px;
+    flex-shrink: 0;
+    border-radius: 999px;
+    background: var(--primary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #04110a;
+  }
+
+  /* "From your coach" pull quote. */
+  .coach-quote {
+    border-left: 2px solid rgba(125, 211, 252, 0.6);
+    padding: 2px 0 2px 12px;
+  }
+
+  .hairline { height: 1px; background: rgba(255, 255, 255, 0.06); }
+}
+
+/* Glowing mic button with an outer halo; .is-live pulses while listening. */
+.mic-ring {
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(16, 24, 26, 0.7);
+  border: 1.5px solid var(--primary);
+  box-shadow: 0 0 0 8px rgba(34, 197, 94, 0.08), 0 0 40px rgba(34, 197, 94, 0.35);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  transition: transform 150ms, box-shadow 200ms, background-color 200ms;
+  -webkit-touch-callout: none;
+  touch-action: none;
+}
+.mic-ring:active { transform: scale(0.96); }
+.mic-ring.is-live {
+  background: rgba(34, 197, 94, 0.18);
+  animation: micHalo 1.4s ease-in-out infinite;
+}
+@keyframes micHalo {
+  0%, 100% { box-shadow: 0 0 0 8px rgba(34, 197, 94, 0.12), 0 0 40px rgba(34, 197, 94, 0.45); }
+  50% { box-shadow: 0 0 0 14px rgba(34, 197, 94, 0.06), 0 0 60px rgba(34, 197, 94, 0.6); }
+}
+
+/* Bottom sheet rise. */
+@keyframes sheetRise {
+  from { opacity: 0; transform: translateY(24px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.sheet-rise { animation: sheetRise 260ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+
+/* Live dot. */
+@keyframes liveDot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--primary);
+  box-shadow: 0 0 10px var(--primary);
+  animation: liveDot 1.1s ease-in-out infinite;
+}

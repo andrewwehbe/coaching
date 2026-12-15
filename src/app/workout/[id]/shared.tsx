@@ -373,45 +373,48 @@ export function SessionChrome({
   const home = useWorkoutHome();
   return (
     <>
-      <header className="flex items-center justify-between mb-3 text-sm">
-        <Link href={home.href} className="text-muted hover:text-text transition-colors">
+      <header className="flex items-center justify-between mb-4">
+        <Link href={home.href} className="text-sm text-muted hover:text-text transition-colors">
           ← {dayLabel}
         </Link>
-        <span className="font-medium text-faint tabular-nums">
+        <span className="lab tabular-nums text-text" aria-label={`${completedCount} of ${total} exercises done`}>
           {completedCount} / {total}
         </span>
       </header>
 
-      <nav className="flex items-center justify-between gap-2 mb-4">
+      <div className="mb-4 flex items-center gap-3">
+        <div className="h-1 flex-1 rounded-full bg-white/[0.07]">
+          <div
+            className="h-full rounded-full bg-primary shadow-[0_0_12px_rgba(34,197,94,0.6)] transition-all duration-500"
+            style={{ width: `${total ? (completedCount / total) * 100 : 0}%` }}
+          />
+        </div>
+      </div>
+
+      <nav className="flex items-center justify-between gap-2 mb-2">
         <button
           type="button"
           onClick={onPrev}
           disabled={currentIdx === 0}
-          className="flex-1 h-10 rounded-xl border border-border text-muted text-sm font-medium hover:bg-surface-2 hover:text-text transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+          className="btn-glass flex-1 h-10 text-sm font-medium text-muted hover:text-text disabled:cursor-not-allowed"
         >
           ← Prev
         </button>
-        <span className="text-xs text-faint tabular-nums px-2">
+        <span className="lab tabular-nums px-2">
           {currentIdx + 1} of {total}
         </span>
         <button
           type="button"
           onClick={onNext}
           disabled={currentIdx >= total - 1}
-          className="flex-1 h-10 rounded-xl border border-border text-muted text-sm font-medium hover:bg-surface-2 hover:text-text transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+          className="btn-glass flex-1 h-10 text-sm font-medium text-muted hover:text-text disabled:cursor-not-allowed"
         >
           Next →
         </button>
       </nav>
 
       <OfflineBanner online={online} pending={pending} />
-
-      <div className="mb-6 h-1 w-full rounded-full bg-surface-2 overflow-hidden">
-        <div
-          className="h-full rounded-full bg-primary transition-all duration-500"
-          style={{ width: `${total ? (completedCount / total) * 100 : 0}%` }}
-        />
-      </div>
+      <div className="mb-5" />
     </>
   );
 }
@@ -419,9 +422,9 @@ export function SessionChrome({
 export function CoachNoteCard({ note }: { note: string | null }) {
   if (!note) return null;
   return (
-    <div className="mb-5 rounded-2xl border border-accent/30 bg-accent/8 px-4 py-3 text-sm">
-      <p className="text-xs uppercase tracking-wide text-accent mb-1 font-medium">From your coach</p>
-      <p className="text-text">{note}</p>
+    <div className="coach-quote mb-5">
+      <p className="lab text-accent">From your coach</p>
+      <p className="mt-1.5 text-sm leading-relaxed text-[#d9dcd6]">{note}</p>
     </div>
   );
 }
@@ -443,7 +446,7 @@ export function DeloadCard({ className = 'mt-4' }: { className?: string }) {
 export function ExerciseHeading({ ex }: { ex: ExerciseCore }) {
   return (
     <>
-      <p className="text-xs uppercase tracking-[0.18em] text-faint mb-1.5">
+      <p className="lab mb-2">
         Exercise {ex.position}
         {ex.logStatus === 'completed' && (
           <span className="ml-2 text-primary-hi normal-case tracking-normal">· done</span>
@@ -458,7 +461,7 @@ export function ExerciseHeading({ ex }: { ex: ExerciseCore }) {
           <span className="ml-2 text-warn normal-case tracking-normal">· pain reported · go carefully</span>
         )}
       </p>
-      <h1 className="text-3xl font-bold leading-tight tracking-tight mb-2">{ex.name}</h1>
+      <h1 className="serif text-[38px] leading-[1.05] mb-2.5">{ex.name}</h1>
       <p className="text-sm text-muted mb-5">{ex.prescriptionRaw ?? '—'}</p>
     </>
   );
