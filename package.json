@@ -7,9 +7,11 @@
     "build": "next build --webpack",
     "start": "next start",
     "seed": "tsx scripts/seed.ts",
-    "test": "tsx tests/lib.test.ts && tsx --conditions=react-server tests/status.test.ts"
+    "test": "tsx tests/lib.test.ts && tsx --conditions=react-server tests/status.test.ts && vitest run",
+    "voice-eval": "tsx --conditions=react-server scripts/voice-eval.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.21.0",
     "@supabase/supabase-js": "^2.105.1",
     "bcryptjs": "^3.0.3",
     "date-fns": "^4.1.0",
@@ -31,6 +33,7 @@
     "dotenv": "^17.4.2",
     "tailwindcss": "^4",
     "tsx": "^4.21.0",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^4.1.12"
   }
 }
