@@ -20,6 +20,10 @@ const LB_WORDS = new Set(['lb', 'lbs', 'pound', 'pounds']);
 const CONNECTORS = new Set(['for', 'x', 'by', 'times']);
 const REPS_WORDS = new Set(['rep', 'reps', 'repetitions']);
 const MIN_WORDS = new Set(['min', 'mins', 'minute', 'minutes']);
+const ORDINALS: Record<string, number> = {
+  first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6,
+  '1st': 1, '2nd': 2, '3rd': 3, '4th': 4, '5th': 5, '6th': 6,
+};
 
 const NO_NUMBERS_QUESTION =
   "I didn't catch any numbers. Say it again, or type it like 72.5 for 7.";
@@ -39,7 +43,11 @@ function currentExercise(ctx: VoiceContext): VoiceExercise | undefined {
 
 /** Parses an utterance about the current exercise into sets. */
 function parseSets(text: string, ex: VoiceExercise, startSet: number): DraftSet[] {
-  const tokens = text.match(/\d+(?:\.\d+)?|[a-z]+|[,;]/g) ?? [];
+  const ordinals = text.replace(
+    /\b(first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th) set\b/g,
+    (_, o: string) => `set ${ORDINALS[o]}`,
+  );
+  const tokens = ordinals.match(/\d+(?:\.\d+)?|[a-z]+|[,;]/g) ?? [];
   const rows: DraftSet[] = [];
   let nextSet = startSet;
   let explicitSet: number | null = null;
@@ -160,7 +168,14 @@ function applyLastFix(text: string, draft: VoiceDraft): VoiceDraft | null {
 export function mergeDraft(base: VoiceDraft, next: VoiceDraft): VoiceDraft {
   const key = (s: { exerciseId: string; setNumber: number }) => `${s.exerciseId}:${s.setNumber}`;
   const byKey = new Map(base.sets.map((s) => [key(s), s]));
-  for (const s of next.sets) byKey.set(key(s), s);
+  for (const s of next.sets) {
+    // "set 2 was 8 reps": a fix that names only one number keeps the other.
+    const prev = byKey.get(key(s));
+    byKey.set(
+      key(s),
+      prev ? { ...s, weight: s.weight ?? prev.weight, reps: s.reps ?? prev.reps, note: s.note ?? prev.note } : s,
+    );
+  }
   const sets = [...byKey.values()].sort(
     (a, b) => a.exerciseId.localeCompare(b.exerciseId) || a.setNumber - b.setNumber,
   );
@@ -217,13 +232,13 @@ export function parseLocally(
       questions: [{ exerciseId: ex.id, setNumber: null, text: NO_NUMBERS_QUESTION }],
     };
   }
-  const questions = rows
-    .filter((r) => !ex.isCardio && (r.weight == null || r.reps == null))
+  const merged = draft ? mergeDraft(draft, { ...empty, sets: rows }) : { ...empty, sets: rows };
+  const questions = merged.sets
+    .filter((r) => r.exerciseId === ex.id && !ex.isCardio && (r.weight == null || r.reps == null))
     .map((r) => ({
       exerciseId: ex.id,
       setNumber: r.setNumber,
       text: r.weight == null ? `What weight for set ${r.setNumber}?` : `How many reps for set ${r.setNumber}?`,
     }));
-  const parsed: VoiceDraft = { ...empty, sets: rows, questions };
-  return draft ? { ...mergeDraft(draft, parsed), questions } : parsed;
+  return { ...merged, questions };
 }
