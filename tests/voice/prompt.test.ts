@@ -2,9 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   buildUserMessage,
-  estimateTokens,
-  LOG_DRAFT_TOOL,
-  SYSTEM_PROMPT,
+  dropEchoedSets,
+  estimatePromptTokens,
   toolOutputToDraft,
 } from '../../src/lib/voice/prompt';
 import { MAX_PROMPT_TOKENS } from '../../src/lib/voice/config';
@@ -29,6 +28,12 @@ describe('buildUserMessage', () => {
     expect(msg).toContain('Current draft: {"sets":[{"ex":"e2","set":2,"weight":72.5,"unit":"kg","reps":7}]}');
   });
 
+  it('a normal day keeps the history of every exercise', () => {
+    const msg = buildUserMessage(legsDay(), 'same as last time for the curls');
+    expect(msg).toContain('Seated Hamstring Curl | 2x5-8 | lb | done - | last 1:120x8 2:120x7');
+    expect(estimatePromptTokens(msg)).toBeLessThanOrEqual(MAX_PROMPT_TOKENS);
+  });
+
   it('stays inside the token budget even for a long workout', () => {
     const base = legsDay();
     const many: VoiceContext = {
@@ -43,9 +48,7 @@ describe('buildUserMessage', () => {
       currentExerciseId: 'id-7',
     };
     const msg = buildUserMessage(many, '102.5 for 10, 10, 9 and 8');
-    const total =
-      estimateTokens(SYSTEM_PROMPT) + estimateTokens(JSON.stringify(LOG_DRAFT_TOOL)) + estimateTokens(msg);
-    expect(total).toBeLessThanOrEqual(MAX_PROMPT_TOKENS);
+    expect(estimatePromptTokens(msg)).toBeLessThanOrEqual(MAX_PROMPT_TOKENS);
     // The current exercise keeps its history.
     expect(msg).toContain('e8* Some Long Exercise Name Number 7 | 3x5-8 | kg | done 1:102.5x10');
   });
@@ -95,5 +98,29 @@ describe('toolOutputToDraft', () => {
     const s = { ex: 'e2', set: 2, weight: 72.5, unit: 'kg', reps: 7, minutes: null, note: null };
     const d = toolOutputToDraft({ sets: [s, s], skips: [], pains: [], questions: [] }, ctx);
     expect(d.sets).toHaveLength(1);
+  });
+});
+
+describe('dropEchoedSets', () => {
+  const ctx = legsDay();
+  const row = (setNumber: number, weight: number, reps: number, note: string | null = null) => ({
+    exerciseId: HACK, setNumber, weight, unit: 'kg' as const, reps, minutes: null, note,
+  });
+  const d = (sets: ReturnType<typeof row>[]) => ({ sets, skips: [], pains: [], questions: [] });
+
+  it('drops a copy of an already logged set', () => {
+    expect(dropEchoedSets(d([row(1, 72.5, 7), row(2, 75, 6)]), ctx).sets.map((s) => s.setNumber)).toEqual([2]);
+  });
+
+  it('keeps a change to a logged set (a fix)', () => {
+    expect(dropEchoedSets(d([row(1, 72.5, 6)]), ctx).sets).toHaveLength(1);
+  });
+
+  it('keeps a logged-set copy that adds a note', () => {
+    expect(dropEchoedSets(d([row(1, 72.5, 7, 'felt easy')]), ctx).sets).toHaveLength(1);
+  });
+
+  it('keeps rows the client already had in the draft', () => {
+    expect(dropEchoedSets(d([row(1, 72.5, 7)]), ctx, d([row(1, 72.5, 7)])).sets).toHaveLength(1);
   });
 });

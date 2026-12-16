@@ -6,7 +6,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 
 import { VOICE_MODEL } from './config';
-import { buildUserMessage, LOG_DRAFT_TOOL, SYSTEM_PROMPT, toolOutputToDraft } from './prompt';
+import { buildUserMessage, dropEchoedSets, LOG_DRAFT_TOOL, SYSTEM_PROMPT, toolOutputToDraft } from './prompt';
 import type { VoiceContext, VoiceDraft } from './types';
 
 export type ClaudeParseResult = {
@@ -49,7 +49,7 @@ export async function parseWithClaude(
   if (!block) throw new Error(`voice parse: no tool call (stop_reason ${response.stop_reason})`);
 
   return {
-    draft: toolOutputToDraft(block.input, ctx),
+    draft: dropEchoedSets(toolOutputToDraft(block.input, ctx), ctx, draft),
     usage: {
       inputTokens: response.usage.input_tokens,
       outputTokens: response.usage.output_tokens,

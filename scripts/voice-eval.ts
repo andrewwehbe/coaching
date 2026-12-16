@@ -38,6 +38,8 @@ type Case = {
   pains?: Array<[string, number | null]>;
   question?: boolean;
   noteHas?: string;
+  /** Another acceptable set list, for genuinely ambiguous input. */
+  orSets?: ExpSet[];
 };
 
 const CASES: Case[] = [
@@ -74,7 +76,9 @@ const CASES: Case[] = [
   { name: 'cardio minutes', current: 'T', currentSet: 1, said: '20 minutes on the treadmill',
     sets: [['T', 1, 'min', 20]] },
   { name: 'vague: no numbers', said: 'did a few sets', sets: [], question: true },
-  { name: 'vague: weight only', said: 'did 75', sets: [['H', 2, 75, 'kg', null]], question: true },
+  // "75" could be the weight or the reps: asking is right; drafting the
+  // weight with reps left open is also fine. Inventing reps is not.
+  { name: 'vague: weight only', said: 'did 75', sets: [['H', 2, 75, 'kg', null]], orSets: [], question: true },
   // ---- corrections (draft in, updated draft out) ----
   { name: 'fix: the last one was 6', fresh: true, said: 'no, the last one was 6',
     draft: [['H', 1, 72.5, 'kg', 7], ['H', 2, 72.5, 'kg', 7], ['H', 3, 72.5, 'kg', 7]],
@@ -122,9 +126,12 @@ const setKey = (s: VoiceDraft['sets'][number], cardio: boolean) =>
 function grade(c: Case, got: VoiceDraft): string[] {
   const problems: string[] = [];
   const isCardio = (id: string) => id === TREAD;
-  const want = toDraft(c.sets).sets.map((s) => setKey(s, isCardio(s.exerciseId))).sort();
-  const have = got.sets.map((s) => setKey(s, isCardio(s.exerciseId))).sort();
-  if (want.join('|') !== have.join('|')) problems.push(`sets: want [${want.join(', ')}] got [${have.join(', ')}]`);
+  const keys = (sets: ExpSet[]) => toDraft(sets).sets.map((s) => setKey(s, isCardio(s.exerciseId))).sort().join('|');
+  const want = keys(c.sets);
+  const have = got.sets.map((s) => setKey(s, isCardio(s.exerciseId))).sort().join('|');
+  if (have !== want && !(c.orSets && have === keys(c.orSets))) {
+    problems.push(`sets: want [${want.split('|').join(', ')}] got [${have.split('|').join(', ')}]`);
+  }
   const wantSkips = (c.skips ?? []).sort().join(',');
   const haveSkips = got.skips.map((s) => NAME_OF[s.exerciseId] ?? '??').sort().join(',');
   if (wantSkips !== haveSkips) problems.push(`skips: want [${wantSkips}] got [${haveSkips}]`);

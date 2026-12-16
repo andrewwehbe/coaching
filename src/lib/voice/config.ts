@@ -24,8 +24,15 @@ export const HOLD_THRESHOLD_MS = 350;
 /** Haiku model for parsing. */
 export const VOICE_MODEL = 'claude-haiku-5-5';
 
-/** Prompt budget per parse call (rough estimate, ~3.5 chars per token). */
-export const MAX_PROMPT_TOKENS = 1500;
+/**
+ * Input-token budget per parse call. Measured with count_tokens on
+ * claude-haiku-5-5: the forced tool call (fixed tool-use preamble plus the
+ * log_draft schema) is ~970 tokens and the system prompt ~560 before any
+ * workout context, so the original 1,500 target cannot hold. A 5-exercise
+ * day measures ~1,750 to 1,870; longer days get their context trimmed
+ * (other exercises' history first) to stay under this.
+ */
+export const MAX_PROMPT_TOKENS = 2000;
 
 /** Longest transcript we accept. */
 export const MAX_TRANSCRIPT_CHARS = 400;

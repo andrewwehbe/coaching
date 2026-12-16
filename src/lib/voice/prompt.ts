@@ -11,86 +11,68 @@ import { z } from 'zod';
 import { MAX_PROMPT_TOKENS } from './config';
 import type { CtxSet, DraftSet, Unit, VoiceContext, VoiceDraft } from './types';
 
-export const SYSTEM_PROMPT = `You turn what a gym client said into workout sets. Always answer by calling log_draft once.
+export const SYSTEM_PROMPT = `Turn what a gym client just said into a log_draft call.
 
-Rules:
-- Return the COMPLETE draft after this utterance. If a current draft is given, the utterance may be a fix ("no, the last one was 6", "make set 2 75"): change only what it says, keep the rest.
-- ex is an exercise ref like e2. No exercise named = the current one. A named exercise = the closest match in the list.
-- No set number said = start at that exercise's next set and count up. "set 2, 75 for 6" = set 2. Naming a set that is already logged means fixing it.
-- "72.5 for 7, then 7, then 6" = three sets at 72.5; a weight carries over until a new weight is said.
-- "same as last time" = copy that exercise's last-time sets for the set numbers still to do.
-- "add 2.5" / "2.5 more" = the previous set's weight (this session, else last time) plus 2.5. Reps: only if said, else null.
-- Unit: kg or lb only if said, else the exercise unit. Never convert units.
-- Speech-to-text slips: "for", "four" or "4" between a weight and reps means "for". "to"/"too" means 2 and "ate" means 8 only when a number is clearly meant.
-- "skip calves, machine taken" = a skips entry with the reason. "knee hurt on the last set" = a pains entry (set = the set meant, note = their words). Pain never creates a set.
-- Short comments about a set ("felt easy", "grip went") go in that set's note. Otherwise note is null.
-- Cardio exercises take minutes instead of weight and reps.
-- If something is unclear (which exercise, missing weight or reps you cannot infer, a number that makes no sense), add a short plain question and leave that value null. Never invent numbers.`;
+Output only NEW or CHANGED things. Sets marked "done" are already saved: never repeat them. If they say a done set was different ("last set was actually 110 for 6"), output that set with the new numbers.
+If a current draft is given, they are fixing it: return the whole draft with the fix applied, other rows unchanged.
 
-const nullable = <T extends object>(schema: T) => ({ anyOf: [schema, { type: 'null' }] });
+Sets:
+- ex = ref like e2. No exercise named = the current one (*).
+- No set number = that exercise's next set, counting up. "set 2, 75 for 6" = set 2. "a third set" = set 3.
+- "72.5 for 7, then 7, then 6" = 3 sets at 72.5. A weight carries over until a new one is said. More sets than planned is normal: never ask about it.
+- "for", "four" or "4" between a weight and reps means "for": "72.5 4 7" = 72.5 for 7.
+- "same as last time" = that exercise's last-time sets for the set numbers still to do.
+- "add 2.5" = previous set's weight (done this session, else last time) plus 2.5.
+- Unit as said, else the exercise unit. Never convert.
+- A comment on a set ("felt easy") goes in its note, else note is null.
+- Cardio: minutes; weight and reps null.
 
-/** JSON schema for the forced tool call. */
+Skips and pain:
+- "skip calves, machine taken" = a skips entry. No sets.
+- "knee hurt on the last set" or "on that one" = a pains entry; set = that exercise's latest set (drafted, else done); note = their words. No sets.
+
+Questions: only when you cannot tell. No numbers at all = no sets plus a question. Weight without reps = the set with reps null plus a question. Never invent numbers.`;
+
+const nul = (type: string) => ({ type: [type, 'null'] });
+const obj = (properties: Record<string, unknown>) => ({
+  type: 'object',
+  additionalProperties: false,
+  required: Object.keys(properties),
+  properties,
+});
+
+/**
+ * JSON schema for the forced tool call. Kept terse on purpose: the tool
+ * definition is most of the prompt (measured with count_tokens).
+ */
 export const LOG_DRAFT_TOOL = {
   name: 'log_draft',
-  description: 'Record the sets, skips, pain flags and questions understood from the utterance.',
+  description: 'Record what was understood.',
   input_schema: {
-    type: 'object' as const,
-    additionalProperties: false,
-    required: ['sets', 'skips', 'pains', 'questions'],
-    properties: {
+    ...obj({
       sets: {
         type: 'array',
-        items: {
-          type: 'object',
-          additionalProperties: false,
-          required: ['ex', 'set', 'weight', 'unit', 'reps', 'minutes', 'note'],
-          properties: {
-            ex: { type: 'string' },
-            set: { type: 'integer' },
-            weight: nullable({ type: 'number' }),
-            unit: { type: 'string', enum: ['kg', 'lb'] },
-            reps: nullable({ type: 'integer' }),
-            minutes: nullable({ type: 'integer' }),
-            note: nullable({ type: 'string' }),
-          },
-        },
+        items: obj({
+          ex: { type: 'string' },
+          set: { type: 'integer' },
+          weight: nul('number'),
+          unit: { enum: ['kg', 'lb'] },
+          reps: nul('integer'),
+          minutes: nul('integer'),
+          note: nul('string'),
+        }),
       },
-      skips: {
-        type: 'array',
-        items: {
-          type: 'object',
-          additionalProperties: false,
-          required: ['ex', 'reason'],
-          properties: { ex: { type: 'string' }, reason: { type: 'string' } },
-        },
-      },
+      skips: { type: 'array', items: obj({ ex: { type: 'string' }, reason: { type: 'string' } }) },
       pains: {
         type: 'array',
-        items: {
-          type: 'object',
-          additionalProperties: false,
-          required: ['ex', 'set', 'note'],
-          properties: {
-            ex: { type: 'string' },
-            set: nullable({ type: 'integer' }),
-            note: { type: 'string' },
-          },
-        },
+        items: obj({ ex: { type: 'string' }, set: nul('integer'), note: { type: 'string' } }),
       },
       questions: {
         type: 'array',
-        items: {
-          type: 'object',
-          additionalProperties: false,
-          required: ['ex', 'set', 'text'],
-          properties: {
-            ex: nullable({ type: 'string' }),
-            set: nullable({ type: 'integer' }),
-            text: { type: 'string' },
-          },
-        },
+        items: obj({ ex: nul('string'), set: nul('integer'), text: { type: 'string' } }),
       },
-    },
+    }),
+    type: 'object' as const,
   },
 };
 
@@ -109,9 +91,26 @@ function fmtSets(sets: CtxSet[], defaultUnit: Unit, cardio: boolean): string {
 
 export const refFor = (i: number) => `e${i + 1}`;
 
-/** Rough token estimate, good enough to enforce the budget. */
+/**
+ * Conservative token estimate, calibrated against count_tokens on
+ * claude-haiku-5-5 (this prompt's mix of digits, refs and JSON runs about
+ * 2.4 to 2.8 characters per token).
+ */
 export function estimateTokens(text: string): number {
-  return Math.ceil(text.length / 3.5);
+  return Math.ceil(text.length / 2.4);
+}
+
+/** Fixed cost of a forced tool call beyond the schema text (measured). */
+export const TOOL_CALL_OVERHEAD_TOKENS = 470;
+
+/** Estimated input tokens of a full parse request. */
+export function estimatePromptTokens(userMessage: string): number {
+  return (
+    TOOL_CALL_OVERHEAD_TOKENS +
+    estimateTokens(SYSTEM_PROMPT) +
+    estimateTokens(JSON.stringify(LOG_DRAFT_TOOL.input_schema)) +
+    estimateTokens(userMessage)
+  );
 }
 
 type Detail = 'full' | 'near' | 'current';
@@ -160,8 +159,6 @@ function renderDraft(draft: VoiceDraft, ctx: VoiceContext): string {
 export function buildUserMessage(ctx: VoiceContext, transcript: string, draft?: VoiceDraft | null): string {
   const cur = ctx.exercises.findIndex((e) => e.id === ctx.currentExerciseId);
   const curRef = cur >= 0 ? refFor(cur) : 'none';
-  const fixed =
-    estimateTokens(SYSTEM_PROMPT) + estimateTokens(JSON.stringify(LOG_DRAFT_TOOL));
   let msg = '';
   for (const detail of ['full', 'near', 'current'] as Detail[]) {
     msg =
@@ -172,7 +169,7 @@ export function buildUserMessage(ctx: VoiceContext, transcript: string, draft?: 
         ? `\nCurrent draft: ${renderDraft(draft, ctx)}`
         : '') +
       `\nThey said: "${transcript.replace(/"/g, "'")}"`;
-    if (fixed + estimateTokens(msg) <= MAX_PROMPT_TOKENS) break;
+    if (estimatePromptTokens(msg) <= MAX_PROMPT_TOKENS) break;
   }
   return msg;
 }
@@ -253,4 +250,32 @@ export function toolOutputToDraft(input: unknown, ctx: VoiceContext): VoiceDraft
     return exerciseId ? [{ exerciseId, setNumber: p.set, note: p.note.trim().slice(0, 500) || 'Pain' }] : [];
   });
   return { sets, skips, pains, questions };
+}
+
+/**
+ * Guard against the model echoing sets that are already saved: a draft row
+ * identical to a logged set (same exercise, set, weight, unit, reps) adds
+ * nothing, so it is dropped unless the client's current draft already had
+ * it. A row that CHANGES a logged set is kept (that is a fix).
+ */
+export function dropEchoedSets(
+  draft: VoiceDraft,
+  ctx: VoiceContext,
+  incoming?: VoiceDraft | null,
+): VoiceDraft {
+  const kept = new Set((incoming?.sets ?? []).map((s) => `${s.exerciseId}:${s.setNumber}`));
+  const sets = draft.sets.filter((s) => {
+    if (kept.has(`${s.exerciseId}:${s.setNumber}`)) return true;
+    const ex = ctx.exercises.find((e) => e.id === s.exerciseId);
+    const done = ex?.logged.find((l) => l.setNumber === s.setNumber);
+    if (!done) return true;
+    const same =
+      done.weight === s.weight &&
+      (done.unit ?? ex!.unit) === s.unit &&
+      done.reps === s.reps &&
+      (done.minutes ?? null) === s.minutes &&
+      !s.note;
+    return !same;
+  });
+  return sets.length === draft.sets.length ? draft : { ...draft, sets };
 }
