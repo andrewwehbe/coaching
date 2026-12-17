@@ -361,7 +361,7 @@ export function VoiceLogger({
         onStop={capture.stop}
       />
       <span className="lab pointer-events-none">
-        {capture.supported === false ? 'Type your sets' : 'Hold to talk'}
+        {capture.supported === false ? 'Type your sets' : 'Tap or hold to talk'}
       </span>
     </div>
     </>
@@ -523,12 +523,18 @@ function SheetHeader({
   }
   const title = phase === 'thinking' ? 'One moment' : phase === 'text' ? `Type it · ${name}` : `Here's what I heard`;
   if (!simpleMode) return <p className="lab">{title}</p>;
+  // Spelled out, not a hover tooltip: phones cannot hover.
   return (
-    <div className="flex items-baseline justify-between gap-3">
-      <p className="lab">{title}</p>
-      <span className="lab text-muted" title="Read on your phone. Your sets still sync when signal is back.">
-        {simpleMode === 'offline' ? 'Offline: simple mode' : 'Simple mode'}
-      </span>
+    <div>
+      <div className="flex items-baseline justify-between gap-3">
+        <p className="lab">{title}</p>
+        <span className="lab text-muted">{simpleMode === 'offline' ? 'Offline: simple mode' : 'Simple mode'}</span>
+      </div>
+      <p className="mt-1.5 text-xs text-muted">
+        {simpleMode === 'offline'
+          ? "No signal, so I used a simpler reader. Check the numbers. Your sets save when you're back online."
+          : 'I used a simpler reader this time. Check the numbers before you log.'}
+      </p>
     </div>
   );
 }
@@ -635,7 +641,7 @@ function DraftView({
         </div>
       ))}
       {nothing && <p className="text-sm text-muted">Nothing to log from that. Try again or type it.</p>}
-      {groups.length > 0 && <p className="lab mt-5 text-center">Tap a number to fix it</p>}
+      {groups.length > 0 && <p className="lab mt-5 text-center">Not saved yet · tap a number to fix it</p>}
     </div>
   );
 }
