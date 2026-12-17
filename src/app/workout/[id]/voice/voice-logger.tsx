@@ -344,23 +344,26 @@ export function VoiceLogger({
 
   const floating = (
     <>
-    {/* Fade behind the mic so scrolled content doesn't fight with it. */}
+    {/* Fade behind the mic so scrolled content doesn't fight with it. Sized
+        to the mic and its label (plus the home-indicator inset) so it does
+        not dim the Log button sitting just above. */}
     <div
       aria-hidden="true"
-      className="pointer-events-none fixed inset-x-0 bottom-0 z-30 h-36 bg-gradient-to-t from-bg via-bg/85 to-transparent"
+      className="pointer-events-none fixed inset-x-0 bottom-0 z-30 h-[calc(env(safe-area-inset-bottom)+7rem)] bg-gradient-to-t from-bg via-bg/85 to-transparent short:h-[calc(env(safe-area-inset-bottom)+5rem)]"
     />
-    <div
-      className="pointer-events-none fixed inset-x-0 z-40 flex flex-col items-center gap-2"
-      style={{ bottom: 'max(1.25rem, calc(env(safe-area-inset-bottom) + 0.75rem))' }}
-    >
-      <MicButton
-        size={64}
-        live={listening}
-        disabledSpeech={capture.supported === false}
-        onStart={() => beginListening(false)}
-        onStop={capture.stop}
-      />
-      <span className="lab pointer-events-none">
+    {/* On short screens (iPhone SE) the mic drops its label and sits a bit
+        smaller and lower, so it clears the Log button without scrolling. */}
+    <div className="pointer-events-none fixed inset-x-0 bottom-[max(1.25rem,calc(env(safe-area-inset-bottom)+0.75rem))] z-40 flex flex-col items-center gap-2 short:bottom-[max(0.75rem,calc(env(safe-area-inset-bottom)+0.5rem))] short:gap-0">
+      <div className="short:-mt-3 short:origin-bottom short:scale-[0.8125]">
+        <MicButton
+          size={64}
+          live={listening}
+          disabledSpeech={capture.supported === false}
+          onStart={() => beginListening(false)}
+          onStop={capture.stop}
+        />
+      </div>
+      <span className="lab pointer-events-none short:hidden">
         {capture.supported === false ? 'Type your sets' : 'Tap or hold to talk'}
       </span>
     </div>
@@ -386,10 +389,16 @@ export function VoiceLogger({
         role="dialog"
         aria-modal="true"
         aria-label={`Voice log for ${current?.name ?? 'this exercise'}`}
-        className="glass-sheet sheet-rise fixed inset-x-2.5 z-50 mx-auto flex max-h-[88dvh] max-w-md flex-col overflow-hidden"
-        style={{ bottom: 'max(0.625rem, env(safe-area-inset-bottom))' }}
+        className="glass-sheet sheet-rise fixed inset-x-2.5 z-50 mx-auto flex max-w-md flex-col overflow-hidden"
+        style={{
+          // Floats above the home indicator; never taller than the space
+          // between the status bar / Dynamic Island and that bottom gap.
+          bottom: 'max(0.625rem, env(safe-area-inset-bottom))',
+          maxHeight:
+            'min(88dvh, calc(100dvh - max(0.625rem, env(safe-area-inset-bottom)) - max(0.625rem, env(safe-area-inset-top)) - 0.5rem))',
+        }}
       >
-        <div className="flex-1 overflow-y-auto px-[22px] pt-6 pb-4">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-[22px] pt-6 pb-4">
           <SheetHeader
             phase={phase}
             name={current?.name ?? ''}
@@ -477,10 +486,10 @@ export function VoiceLogger({
           )}
         </div>
 
-        <div
-          className="flex gap-2.5 border-t border-white/[0.06] px-[22px] pt-4"
-          style={{ paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))' }}
-        >
+        {/* The sheet itself already sits above the home indicator, so the
+            footer needs no extra inset. shrink-0 keeps Cancel/Log on screen
+            however long the draft gets; only the body above scrolls. */}
+        <div className="flex shrink-0 gap-2.5 border-t border-white/[0.06] px-[22px] pt-4 pb-5">
           <button type="button" onClick={close} className="btn-glass h-[54px] flex-[0.6] text-base">
             Cancel
           </button>
@@ -526,9 +535,12 @@ function SheetHeader({
   // Spelled out, not a hover tooltip: phones cannot hover.
   return (
     <div>
-      <div className="flex items-baseline justify-between gap-3">
-        <p className="lab">{title}</p>
-        <span className="lab text-muted">{simpleMode === 'offline' ? 'Offline: simple mode' : 'Simple mode'}</span>
+      {/* Wraps as whole labels on narrow phones instead of breaking each in two. */}
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <p className="lab whitespace-nowrap">{title}</p>
+        <span className="lab whitespace-nowrap text-muted">
+          {simpleMode === 'offline' ? 'Offline: simple mode' : 'Simple mode'}
+        </span>
       </div>
       <p className="mt-1.5 text-xs text-muted">
         {simpleMode === 'offline'

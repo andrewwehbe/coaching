@@ -373,7 +373,7 @@ export function SessionChrome({
   const home = useWorkoutHome();
   return (
     <>
-      <header className="flex items-center justify-between mb-4">
+      <header className="flex items-center justify-between mb-4 short:mb-3">
         <Link href={home.href} className="text-sm text-muted hover:text-text transition-colors">
           ← {dayLabel}
         </Link>
@@ -382,7 +382,7 @@ export function SessionChrome({
         </span>
       </header>
 
-      <div className="mb-4 flex items-center gap-3">
+      <div className="mb-4 short:mb-3 flex items-center gap-3">
         <div className="h-1 flex-1 rounded-full bg-white/[0.07]">
           <div
             className="h-full rounded-full bg-primary shadow-[0_0_12px_rgba(34,197,94,0.6)] transition-all duration-500"
@@ -414,7 +414,7 @@ export function SessionChrome({
       </nav>
 
       <OfflineBanner online={online} pending={pending} />
-      <div className="mb-5" />
+      <div className="mb-5 short:mb-3" />
     </>
   );
 }
@@ -461,8 +461,8 @@ export function ExerciseHeading({ ex }: { ex: ExerciseCore }) {
           <span className="ml-2 text-warn normal-case tracking-normal">· pain reported · go carefully</span>
         )}
       </p>
-      <h1 className="serif text-[38px] leading-[1.05] mb-2.5">{ex.name}</h1>
-      <p className="text-sm text-muted mb-5">{ex.prescriptionRaw ?? '—'}</p>
+      <h1 className="serif text-[38px] short:text-[32px] leading-[1.05] mb-2.5 short:mb-1.5">{ex.name}</h1>
+      <p className="text-sm text-muted mb-5 short:mb-3">{ex.prescriptionRaw ?? '—'}</p>
     </>
   );
 }

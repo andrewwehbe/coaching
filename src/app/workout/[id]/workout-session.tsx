@@ -718,14 +718,14 @@ export function WorkoutSession({
   const sortedSets = [...current.sets].sort((a, b) => a.setNumber - b.setNumber);
   const lastTime = lastTimeText(current.priorSets, current.isCardio);
   const chip = cueChip(current.cue);
-  // Faint suggestions in empty fields; the steppers start from them.
+  // Faint suggestions in empty fields.
   const prevSet = sortedSets[sortedSets.length - 1] ?? null;
   const priorSame = current.priorSets.find((s) => s.setNumber === setNumber) ?? null;
   const suggestWeight = prevSet?.weight ?? priorSame?.weight ?? cueWeight(current.cue);
   const suggestReps = prevSet?.reps ?? priorSame?.reps ?? null;
 
   return (
-    <main className={`flex flex-1 flex-col px-[22px] py-6 max-w-md w-full mx-auto ${voiceOn ? 'pb-44' : ''}`}>
+    <main className={`flex flex-1 flex-col px-[22px] py-6 short:pt-3 max-w-md w-full mx-auto ${voiceOn ? 'pb-44' : ''}`}>
       <SessionChrome
         dayLabel={dayLabel}
         completedCount={completedCount}
@@ -744,7 +744,7 @@ export function WorkoutSession({
       <ExerciseHeading ex={current} />
 
       {lastTime && (
-        <div className="-mt-2 mb-5 flex items-baseline gap-2.5">
+        <div className="-mt-2 mb-5 short:mb-4 flex items-baseline gap-2.5">
           <span className="lab">Last time</span>
           <span className="num text-sm font-medium text-bone">{lastTime}</span>
         </div>
@@ -753,14 +753,14 @@ export function WorkoutSession({
       {isDeload && <DeloadCard className="mb-4" />}
 
       {isFirstSetOverall && (
-        <div className="glass mb-4 border-warn/30! px-4 py-3.5 text-sm text-warn">
+        <div className="glass mb-4 border-warn/30! px-4 py-3.5 text-sm text-warn short:mb-3 short:py-2.5">
           <strong className="font-semibold">Warmup first.</strong> Do at least one
           warmup set with light weight and ensure form is perfect before logging
           working sets.
         </div>
       )}
 
-      <section className="glass px-[22px] pt-[22px] pb-5" aria-label="Log a set">
+      <section className="glass px-[22px] pt-[22px] pb-5 short:pt-4" aria-label="Log a set">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="lab text-text">
             {bestMode
@@ -1068,7 +1068,7 @@ function deltaVsLast(s: LoggedSet, prior: LoggedSet[]): string | null {
 // ---------------------------------------------------------------------------
 
 /**
- * Big weight and reps, with steppers. The global 16px input floor uses
+ * Big weight and reps, typed in place. The global 16px input floor uses
  * 1em, so the 56px size is set on the wrapper and the input inherits it.
  */
 function BigNumbers({
@@ -1084,98 +1084,57 @@ function BigNumbers({
 }) {
   const weightId = useId();
   const repsId = useId();
-  const step = draft.unit === 'lb' ? 5 : 2.5;
-
-  function bump(field: 'weight' | 'reps', delta: number) {
-    const raw = field === 'weight' ? draft.weight : draft.reps;
-    const typed = raw.trim() === '' ? null : Number(raw.replace(',', '.'));
-    const suggestion = field === 'weight' ? suggestWeight : suggestReps;
-    const base = typed != null && Number.isFinite(typed) ? typed : suggestion ?? 0;
-    // A first tap on an empty field fills the suggestion instead of moving it.
-    const next = typed == null && suggestion != null ? base : base + delta;
-    const clamped = field === 'reps' ? Math.max(1, Math.round(next)) : Math.round(next * 100) / 100;
-    onPatch(field === 'weight' ? { weight: String(clamped) } : { reps: String(clamped) });
-  }
-
   return (
-    <>
-      <div className="mt-4 flex items-stretch">
-        <div className="min-w-0 flex-1">
-          <label htmlFor={weightId} className="sr-only">
-            Weight
-          </label>
-          <div className="text-[56px] leading-none">
-            <input
-              id={weightId}
-              type="text"
-              inputMode="decimal"
-              autoComplete="off"
-              value={draft.weight}
-              placeholder={suggestWeight != null ? fmtW(suggestWeight) : '0'}
-              onChange={(e) => onPatch({ weight: e.target.value })}
-              className="num w-full bg-transparent leading-none text-text placeholder:text-white/20 focus:outline-none"
-            />
-          </div>
-          <div className="mt-2 flex items-center gap-3" role="group" aria-label="Unit">
-            {(['kg', 'lb'] as const).map((u) => (
-              <button
-                key={u}
-                type="button"
-                onClick={() => onPatch({ unit: u })}
-                aria-pressed={draft.unit === u}
-                className={`lab py-1 transition-colors ${draft.unit === u ? 'text-primary-hi' : 'hover:text-text'}`}
-              >
-                {u}
-              </button>
-            ))}
-          </div>
+    <div className="mt-4 flex items-stretch">
+      <div className="min-w-0 flex-1">
+        <label htmlFor={weightId} className="sr-only">
+          Weight
+        </label>
+        <div className="text-[56px] leading-none">
+          <input
+            id={weightId}
+            type="text"
+            inputMode="decimal"
+            autoComplete="off"
+            value={draft.weight}
+            placeholder={suggestWeight != null ? fmtW(suggestWeight) : '0'}
+            onChange={(e) => onPatch({ weight: e.target.value })}
+            className="num w-full bg-transparent leading-none text-text placeholder:text-white/20 focus:outline-none"
+          />
         </div>
-        <div className="mx-4 w-px self-center bg-white/[0.08]" style={{ height: 70 }} />
-        <div className="w-[34%]">
-          <div className="text-[56px] leading-none">
-            <input
-              id={repsId}
-              type="text"
-              inputMode="numeric"
-              autoComplete="off"
-              value={draft.reps}
-              placeholder={suggestReps != null ? String(suggestReps) : '0'}
-              onChange={(e) => onPatch({ reps: e.target.value })}
-              className="num w-full bg-transparent leading-none text-text placeholder:text-white/20 focus:outline-none"
-            />
-          </div>
-          <label htmlFor={repsId} className="lab mt-2 block py-1">
-            Reps
-          </label>
+        <div className="mt-2 flex items-center gap-3" role="group" aria-label="Unit">
+          {(['kg', 'lb'] as const).map((u) => (
+            <button
+              key={u}
+              type="button"
+              onClick={() => onPatch({ unit: u })}
+              aria-pressed={draft.unit === u}
+              className={`lab py-1 transition-colors ${draft.unit === u ? 'text-primary-hi' : 'hover:text-text'}`}
+            >
+              {u}
+            </button>
+          ))}
         </div>
       </div>
-
-      <div className="mt-4 flex gap-2">
-        <button type="button" className="btn-glass h-[38px] flex-1 text-sm" onClick={() => bump('weight', -step)}>
-          − {step}
-        </button>
-        <button type="button" className="btn-glass h-[38px] flex-1 text-sm" onClick={() => bump('weight', step)}>
-          + {step}
-        </button>
-        <div className="w-2.5 shrink-0" />
-        <button
-          type="button"
-          className="btn-glass h-[38px] flex-[0.7] text-sm"
-          onClick={() => bump('reps', -1)}
-          aria-label="One rep less"
-        >
-          −
-        </button>
-        <button
-          type="button"
-          className="btn-glass h-[38px] flex-[0.7] text-sm"
-          onClick={() => bump('reps', 1)}
-          aria-label="One rep more"
-        >
-          +
-        </button>
+      <div className="mx-4 w-px self-center bg-white/[0.08]" style={{ height: 70 }} />
+      <div className="w-[34%]">
+        <div className="text-[56px] leading-none">
+          <input
+            id={repsId}
+            type="text"
+            inputMode="numeric"
+            autoComplete="off"
+            value={draft.reps}
+            placeholder={suggestReps != null ? String(suggestReps) : '0'}
+            onChange={(e) => onPatch({ reps: e.target.value })}
+            className="num w-full bg-transparent leading-none text-text placeholder:text-white/20 focus:outline-none"
+          />
+        </div>
+        <label htmlFor={repsId} className="lab mt-2 block py-1">
+          Reps
+        </label>
       </div>
-    </>
+    </div>
   );
 }
 

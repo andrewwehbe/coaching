@@ -1,4 +1,10 @@
 @import "tailwindcss";
+
+/* Short phone screens (iPhone SE, or any iPhone in Safari with its bars
+   showing): `short:` tightens vertical spacing so the logger's main action
+   stays above the floating mic without scrolling. */
+@custom-variant short (@media (max-height: 700px));
+
 /* Display face: the app's look is the ui-serif/Georgia fallback below —
    the historical Fontshare @import for Boska never actually applied (it
    sat after other rules, which browsers ignore), so the fallback IS the
