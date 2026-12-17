@@ -4,6 +4,7 @@ import { format } from 'date-fns';
 
 import { requireCoach } from '@/lib/coach-guard';
 import { db, signMediaUrls } from '@/lib/supabase';
+import { loggedTranscriptsByExercise } from '@/lib/voice/voice-log';
 import { PageHeader } from '../../ui';
 import { ResetWorkoutButton } from './reset-workout-button';
 
@@ -27,12 +28,16 @@ export default async function SessionDetailPage(props: { params: Params }) {
     .maybeSingle();
   if (!workout) notFound();
 
-  const { data: logs } = await supa
-    .from('exercise_logs')
-    .select(
-      'id, exercise_id, status, skip_reason, pain_reason, client_note, exercises(name, position, name_key, prescription_raw, coach_note)'
-    )
-    .eq('workout_id', id);
+  const [{ data: logs }, said] = await Promise.all([
+    supa
+      .from('exercise_logs')
+      .select(
+        'id, exercise_id, status, skip_reason, pain_reason, client_note, exercises(name, position, name_key, prescription_raw, coach_note)'
+      )
+      .eq('workout_id', id),
+    // What the client said into voice logging, per exercise (voice_logs).
+    loggedTranscriptsByExercise(id),
+  ]);
 
   const logIds = (logs ?? []).map((l) => l.id);
   const { data: sets } = logIds.length
@@ -119,6 +124,7 @@ export default async function SessionDetailPage(props: { params: Params }) {
         skip_reason: l.skip_reason as string | null,
         pain_reason: l.pain_reason as string | null,
         client_note: l.client_note as string | null,
+        said: said.get(l.exercise_id as string) ?? [],
         sets: setsByLog.get(l.id) ?? [],
       };
     })
@@ -240,6 +246,16 @@ export default async function SessionDetailPage(props: { params: Params }) {
                   {ex.coach_note && (
                     <p className="text-faint italic">Your note: {ex.coach_note}</p>
                   )}
+                </div>
+              )}
+
+              {ex.said.length > 0 && (
+                <div className="mt-2 space-y-1 text-xs">
+                  {ex.said.map((t, i) => (
+                    <p key={i} className="text-muted">
+                      Said: “{t}”
+                    </p>
+                  ))}
                 </div>
               )}
 

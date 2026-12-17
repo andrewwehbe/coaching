@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto';
-import { NextResponse } from 'next/server';
+import { randomUUID } from 'node:crypto';
+import { NextResponse, after } from 'next/server';
 import { cookies } from 'next/headers';
 import { z } from 'zod';
 
@@ -7,74 +7,37 @@ import { SESSION_COOKIE } from '@/lib/auth';
 import { log as logger } from '@/lib/log';
 import { loadOpenClientWorkout } from '@/lib/workout-guard';
 import { claudeAvailable, parseWithClaude } from '@/lib/voice/claude-parser';
-import { MAX_TRANSCRIPT_CHARS, voiceLoggingEnabled } from '@/lib/voice/config';
+import { MAX_TRANSCRIPT_CHARS, VOICE_MODEL, voiceLoggingEnabled } from '@/lib/voice/config';
 import { loadVoiceContext } from '@/lib/voice/load-context';
 import { parseLocally } from '@/lib/voice/local-parser';
-import { takeVoiceToken } from '@/lib/voice/rate-limit';
+import { rateLimitMessage, takeVoiceToken } from '@/lib/voice/rate-limit';
+import { CtxSetSchema, DraftSchema, UnitSchema } from '@/lib/voice/schema';
 import type { VoiceDraft } from '@/lib/voice/types';
-
-const Unit = z.enum(['kg', 'lb']);
-const CtxSet = z.object({
-  setNumber: z.number().int().min(1).max(50),
-  weight: z.number().min(-500).max(1500).nullable(),
-  unit: Unit.nullable(),
-  reps: z.number().int().min(0).max(500).nullable(),
-  minutes: z.number().int().min(0).max(600).nullable().optional(),
-});
-const Draft = z.object({
-  sets: z
-    .array(
-      z.object({
-        exerciseId: z.string().uuid(),
-        setNumber: z.number().int().min(1).max(20),
-        weight: z.number().min(-500).max(1500).nullable(),
-        unit: Unit,
-        reps: z.number().int().min(0).max(500).nullable(),
-        minutes: z.number().int().min(0).max(600).nullable(),
-        note: z.string().max(500).nullable(),
-      }),
-    )
-    .max(60),
-  skips: z.array(z.object({ exerciseId: z.string().uuid(), reason: z.string().max(500) })).max(20),
-  pains: z
-    .array(
-      z.object({
-        exerciseId: z.string().uuid(),
-        setNumber: z.number().int().min(1).max(20).nullable(),
-        note: z.string().max(500),
-      }),
-    )
-    .max(20),
-  questions: z
-    .array(
-      z.object({
-        exerciseId: z.string().uuid().nullable(),
-        setNumber: z.number().int().nullable(),
-        text: z.string().max(300),
-      }),
-    )
-    .max(20),
-});
+import { writeVoiceLogs, type VoiceLogInsert } from '@/lib/voice/voice-log';
 
 const Body = z.object({
   workoutId: z.string().uuid(),
   transcript: z.string().trim().min(1).max(MAX_TRANSCRIPT_CHARS),
   currentExerciseId: z.string().uuid(),
   currentSetNumber: z.number().int().min(1).max(20),
-  defaultUnit: Unit,
+  defaultUnit: UnitSchema,
   /** Present when the utterance is a correction of an existing draft. */
-  draft: Draft.nullable().optional(),
+  draft: DraftSchema.nullable().optional(),
   /** The phone's view of logged sets (may be ahead of the DB when offline). */
-  logged: z.record(z.string().uuid(), z.array(CtxSet).max(30)).optional(),
+  logged: z.record(z.string().uuid(), z.array(CtxSetSchema).max(30)).optional(),
 });
 
 /**
  * Voice logging, step 2 of 3: turn a transcript into a draft of sets.
  * (Step 1, speech-to-text, runs in the browser via the Web Speech API;
- * step 3, logging, reuses the normal set route.) Nothing is written here.
+ * step 3, logging, reuses the normal set route.) No sets are written here.
  *
  * Claude Haiku parses when ANTHROPIC_API_KEY is set; the deterministic
  * local parser answers when it is not, or when Claude fails.
+ *
+ * Every parse is kept in voice_logs (written after the response, never
+ * blocking or failing the parse); the response carries its id so the sheet
+ * can mark it logged when the client confirms.
  */
 export async function POST(req: Request) {
   if (!voiceLoggingEnabled()) {
@@ -97,10 +60,10 @@ export async function POST(req: Request) {
   const ctx = await loadOpenClientWorkout(body.workoutId);
   if (!ctx) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  const rate = takeVoiceToken(createHash('sha256').update(token).digest('hex'));
+  const rate = await takeVoiceToken(ctx.user.id);
   if (!rate.ok) {
     return NextResponse.json(
-      { error: 'Too many voice requests. Give it a minute, or type your sets.' },
+      { error: rateLimitMessage(rate.reason) },
       { status: 429, headers: { 'retry-after': String(rate.retryAfterSec) } },
     );
   }
@@ -126,26 +89,58 @@ export async function POST(req: Request) {
       }
     : null;
 
+  const logId = randomUUID();
+  const keep = (row: Omit<VoiceLogInsert, 'id' | 'clientId' | 'workoutId' | 'exerciseId' | 'transcript'>) => {
+    // Keeping the record must never break the parse.
+    try {
+      after(() =>
+        writeVoiceLogs([
+          {
+            id: logId,
+            clientId: ctx.user.id,
+            workoutId: body.workoutId,
+            exerciseId: body.currentExerciseId,
+            transcript: body.transcript,
+            ...row,
+          },
+        ]).catch((err) => logger.error('voice.log_insert_failed', err, { workoutId: body.workoutId })),
+      );
+    } catch (err) {
+      logger.error('voice.log_schedule_failed', err, { workoutId: body.workoutId });
+    }
+  };
+
   if (claudeAvailable()) {
     const started = Date.now();
     try {
       const result = await parseWithClaude(body.transcript, voiceCtx, draft);
+      const ms = Date.now() - started;
       logger.info('voice.parsed', {
         workoutId: body.workoutId,
         source: 'claude',
-        ms: Date.now() - started,
+        ms,
         inputTokens: result.usage.inputTokens,
         outputTokens: result.usage.outputTokens,
         sets: result.draft.sets.length,
         questions: result.draft.questions.length,
       });
-      return NextResponse.json({ draft: result.draft, source: 'claude' });
+      keep({
+        draft: result.draft,
+        parser: 'claude',
+        model: VOICE_MODEL,
+        inputTokens: result.usage.inputTokens,
+        outputTokens: result.usage.outputTokens,
+        latencyMs: ms,
+      });
+      return NextResponse.json({ draft: result.draft, source: 'claude', logId });
     } catch (err) {
       logger.error('voice.claude_failed', err, { workoutId: body.workoutId, ms: Date.now() - started });
     }
   }
 
+  const started = Date.now();
   const local = parseLocally(body.transcript, voiceCtx, draft);
   logger.info('voice.parsed', { workoutId: body.workoutId, source: 'local', sets: local.sets.length });
-  return NextResponse.json({ draft: local, source: 'local' });
+  keep({ draft: local, parser: 'local', latencyMs: Date.now() - started });
+  return NextResponse.json({ draft: local, source: 'local', logId });
 }

@@ -38,9 +38,25 @@ export const MAX_PROMPT_TOKENS = 2000;
  */
 export const MAX_TRANSCRIPT_CHARS = 6000;
 
-/** Basic per-session rate limit for the parse route. */
+/**
+ * Parse rate limit per client, counted in the database (voice_rate_take,
+ * migration 0048) so every serverless instance shares it. A cost guard
+ * against a stuck mic loop, far above real logging.
+ */
 export const RATE_LIMIT_MAX = 20;
-export const RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
+export const RATE_LIMIT_WINDOW_SEC = 5 * 60;
+export const RATE_LIMIT_DAILY_MAX = 300;
+
+/**
+ * Plausibility check on drafted sets (plausibility.ts). A weight more than
+ * this fraction above or below the reference (last set today, else last
+ * time) gets an amber "Check" the client must tap before logging.
+ */
+export const PLAUSIBLE_WEIGHT_SWING = 0.4;
+/** A weight this many times bigger or smaller reads as a misplaced digit. */
+export const PLAUSIBLE_TENFOLD = 7;
+/** More reps than this on a non-cardio set gets a check. */
+export const PLAUSIBLE_MAX_REPS = 30;
 
 /** Undo window after "Log N sets" before the sets are sent. */
 export const UNDO_WINDOW_MS = 4000;

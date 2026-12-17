@@ -5,6 +5,7 @@ import { notFound } from 'next/navigation';
 import { requireCoach } from '@/lib/coach-guard';
 import { db } from '@/lib/supabase';
 import { getWorkoutDetail, type SetDetail } from '@/lib/client-history';
+import { loggedTranscriptsByExercise } from '@/lib/voice/voice-log';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,9 +16,10 @@ export default async function WorkoutDetailPage(props: { params: Params }) {
   const { clientId, weekStart, workoutId } = await props.params;
 
   const supa = db();
-  const [detail, { data: client }] = await Promise.all([
+  const [detail, { data: client }, said] = await Promise.all([
     getWorkoutDetail(clientId, weekStart, workoutId),
     supa.from('clients').select('id, name').eq('id', clientId).maybeSingle(),
+    loggedTranscriptsByExercise(workoutId),
   ]);
   if (!detail || !client) notFound();
 
@@ -82,6 +84,11 @@ export default async function WorkoutDetailPage(props: { params: Params }) {
               {e.clientNote && (
                 <p className="mt-1 text-xs text-muted">Note: {e.clientNote}</p>
               )}
+              {(said.get(e.exerciseId) ?? []).map((t, i) => (
+                <p key={`said-${i}`} className="mt-1 text-xs text-muted">
+                  Said: “{t}”
+                </p>
+              ))}
               {e.sets.some((s) => s.notes) && (
                 <ul className="mt-1 text-xs text-muted space-y-0.5">
                   {e.sets

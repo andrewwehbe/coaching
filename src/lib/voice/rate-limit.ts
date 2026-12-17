@@ -1,35 +1,54 @@
 /**
- * Basic per-session rate limit for the voice parse route: a sliding window
- * kept in memory. Per server instance only (serverless instances do not
- * share it), which is fine as a cost guard against a stuck mic loop, not
- * as abuse protection. Swap for a DB counter if voice goes to production
- * at scale.
+ * Per-client rate limit for the voice parse route, kept in the database so
+ * every serverless instance shares it (migration 0048, voice_rate_take).
+ * One atomic call checks and counts: a burst window (RATE_LIMIT_MAX per
+ * RATE_LIMIT_WINDOW_SEC) plus a daily cap (RATE_LIMIT_DAILY_MAX, Beirut
+ * day). A refused call is not counted.
+ *
+ * If the database call itself fails the parse is allowed (fail open): this
+ * is a cost guard, and a DB outage already breaks logging anyway.
  */
-import { RATE_LIMIT_MAX, RATE_LIMIT_WINDOW_MS } from './config';
+import 'server-only';
 
-const hits = new Map<string, number[]>();
+import { log } from '@/lib/log';
+import { db } from '@/lib/supabase';
+import { RATE_LIMIT_DAILY_MAX, RATE_LIMIT_MAX, RATE_LIMIT_WINDOW_SEC } from './config';
 
-export function takeVoiceToken(
-  key: string,
-  now: number = Date.now(),
-  max: number = RATE_LIMIT_MAX,
-  windowMs: number = RATE_LIMIT_WINDOW_MS,
-): { ok: boolean; retryAfterSec: number } {
-  const recent = (hits.get(key) ?? []).filter((t) => now - t < windowMs);
-  if (recent.length >= max) {
-    hits.set(key, recent);
-    return { ok: false, retryAfterSec: Math.ceil((windowMs - (now - recent[0])) / 1000) };
+export type VoiceRateResult = {
+  ok: boolean;
+  retryAfterSec: number;
+  /** Which limit refused it. */
+  reason: 'burst' | 'day' | null;
+};
+
+export async function takeVoiceToken(clientId: string): Promise<VoiceRateResult> {
+  try {
+    const { data, error } = await db().rpc('voice_rate_take', {
+      p_client_id: clientId,
+      p_burst_max: RATE_LIMIT_MAX,
+      p_burst_secs: RATE_LIMIT_WINDOW_SEC,
+      p_daily_max: RATE_LIMIT_DAILY_MAX,
+    });
+    if (error) throw error;
+    const row = (Array.isArray(data) ? data[0] : data) as
+      | { allowed: boolean; retry_after_sec: number; reason: string | null }
+      | null
+      | undefined;
+    if (!row) throw new Error('voice_rate_take returned no row');
+    return {
+      ok: !!row.allowed,
+      retryAfterSec: Math.max(0, Number(row.retry_after_sec) || 0),
+      reason: row.reason === 'burst' || row.reason === 'day' ? row.reason : null,
+    };
+  } catch (err) {
+    log.error('voice.rate_limit_failed', err, { clientId });
+    return { ok: true, retryAfterSec: 0, reason: null };
   }
-  recent.push(now);
-  hits.set(key, recent);
-  // Keep the map from growing without bound.
-  if (hits.size > 5000) {
-    for (const [k, v] of hits) if (!v.some((t) => now - t < windowMs)) hits.delete(k);
-  }
-  return { ok: true, retryAfterSec: 0 };
 }
 
-/** Test helper. */
-export function resetVoiceRateLimit(): void {
-  hits.clear();
+/** The message the review sheet shows on a 429. */
+export function rateLimitMessage(reason: VoiceRateResult['reason']): string {
+  return reason === 'day'
+    ? "That's today's voice limit. Simple mode until tomorrow: check the numbers, or type your sets."
+    : 'Lots of voice in a row. Simple mode for a few minutes: check the numbers, or type your sets.';
 }

@@ -21,6 +21,25 @@ vi.mock('@/lib/workout-guard', () => ({
 const loadCtx = vi.fn(async () => legsDay());
 vi.mock('@/lib/voice/load-context', () => ({ loadVoiceContext: () => loadCtx() }));
 
+// DB-backed limiter and voice_logs writes are mocked: unit level only.
+const rate = { result: { ok: true, retryAfterSec: 0, reason: null } as { ok: boolean; retryAfterSec: number; reason: 'burst' | 'day' | null } };
+const takeVoiceToken = vi.fn(async (_clientId: string) => rate.result);
+vi.mock('@/lib/voice/rate-limit', () => ({
+  takeVoiceToken: (id: string) => takeVoiceToken(id),
+  rateLimitMessage: (reason: string | null) => (reason === 'day' ? 'daily limit message' : 'burst limit message'),
+}));
+const writeVoiceLogs = vi.fn(async (_rows: unknown[]) => {});
+vi.mock('@/lib/voice/voice-log', () => ({ writeVoiceLogs: (rows: unknown[]) => writeVoiceLogs(rows) }));
+// after() needs a request scope; run the callback straight away instead.
+const afterCallbacks: Array<() => unknown> = [];
+vi.mock('next/server', async (orig) => ({
+  ...(await orig<typeof import('next/server')>()),
+  after: (fn: () => unknown) => {
+    afterCallbacks.push(fn);
+    return fn();
+  },
+}));
+
 const claude = { available: true, impl: vi.fn() };
 vi.mock('@/lib/voice/claude-parser', () => ({
   claudeAvailable: () => claude.available,
@@ -28,7 +47,6 @@ vi.mock('@/lib/voice/claude-parser', () => ({
 }));
 
 import { POST } from '../../src/app/api/client/voice/parse/route';
-import { resetVoiceRateLimit } from '../../src/lib/voice/rate-limit';
 import { MAX_TRANSCRIPT_CHARS } from '../../src/lib/voice/config';
 
 const OWNED = {
@@ -56,7 +74,11 @@ beforeEach(() => {
   claude.available = true;
   claude.impl = vi.fn();
   loadCtx.mockClear();
-  resetVoiceRateLimit();
+  rate.result = { ok: true, retryAfterSec: 0, reason: null };
+  takeVoiceToken.mockClear();
+  writeVoiceLogs.mockReset();
+  writeVoiceLogs.mockImplementation(async () => {});
+  afterCallbacks.length = 0;
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -101,7 +123,43 @@ describe('POST /api/client/voice/parse', () => {
     claude.impl.mockResolvedValue({ draft, usage: { inputTokens: 900, outputTokens: 80 } });
     const res = await call(body());
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ draft, source: 'claude' });
+    const json = await res.json();
+    expect(json).toEqual({ draft, source: 'claude', logId: expect.any(String) });
+  });
+
+  it('keeps the parse in voice_logs (after the response) with its cost', async () => {
+    const draft = {
+      sets: [{ exerciseId: HACK, setNumber: 2, weight: 72.5, unit: 'kg', reps: 7, minutes: null, note: null }],
+      skips: [],
+      pains: [],
+      questions: [],
+    };
+    claude.impl.mockResolvedValue({ draft, usage: { inputTokens: 900, outputTokens: 80 } });
+    const json = await (await call(body())).json();
+    expect(afterCallbacks).toHaveLength(1);
+    expect(writeVoiceLogs).toHaveBeenCalledWith([
+      expect.objectContaining({
+        id: json.logId,
+        clientId: 'client-1',
+        workoutId: WORKOUT,
+        exerciseId: HACK,
+        transcript: '72.5 for 7, then 7, then 6',
+        draft,
+        parser: 'claude',
+        model: 'claude-haiku-5-5',
+        inputTokens: 900,
+        outputTokens: 80,
+        latencyMs: expect.any(Number),
+      }),
+    ]);
+  });
+
+  it('a failed voice_logs write never breaks the parse', async () => {
+    claude.available = false;
+    writeVoiceLogs.mockRejectedValue(new Error('db down'));
+    const res = await call(body());
+    expect(res.status).toBe(200);
+    expect((await res.json()).source).toBe('local');
   });
 
   it('falls back to the local parser when Claude fails', async () => {
@@ -140,11 +198,32 @@ describe('POST /api/client/voice/parse', () => {
     expect(passedDraft.sets.map((s) => s.exerciseId)).toEqual([HACK]);
   });
 
-  it('429 after the per-session limit', async () => {
+  it('rate limits per client (the workout owner), not per session token', async () => {
     claude.available = false;
-    for (let i = 0; i < 20; i++) expect((await call(body())).status).toBe(200);
+    await call(body());
+    expect(takeVoiceToken).toHaveBeenCalledWith('client-1');
+  });
+
+  it('429 with a friendly message when the burst limit is hit', async () => {
+    rate.result = { ok: false, retryAfterSec: 120, reason: 'burst' };
     const res = await call(body());
     expect(res.status).toBe(429);
-    expect(res.headers.get('retry-after')).toBeTruthy();
+    expect(res.headers.get('retry-after')).toBe('120');
+    expect((await res.json()).error).toBe('burst limit message');
+    expect(claude.impl).not.toHaveBeenCalled();
+    expect(writeVoiceLogs).not.toHaveBeenCalled();
+  });
+
+  it('429 with the daily message when the daily cap is hit', async () => {
+    rate.result = { ok: false, retryAfterSec: 3600, reason: 'day' };
+    const res = await call(body());
+    expect(res.status).toBe(429);
+    expect((await res.json()).error).toBe('daily limit message');
+  });
+
+  it('does not count requests that fail auth', async () => {
+    guard.result = null;
+    await call(body());
+    expect(takeVoiceToken).not.toHaveBeenCalled();
   });
 });
