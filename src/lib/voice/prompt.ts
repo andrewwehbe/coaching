@@ -22,16 +22,18 @@ Sets:
 - "72.5 for 7, then 7, then 6" = 3 sets at 72.5. A weight carries over until a new one is said. More sets than planned is normal: never ask about it.
 - "for", "four" or "4" between a weight and reps means "for": "72.5 4 7" = 72.5 for 7.
 - "same as last time" = that exercise's last-time sets for the set numbers still to do.
+- "copy the second one", "same as set 2", "copy the last one" = repeat that set's numbers (from this message, else done). Clear: no question.
+- "around 80", "about 80" = 80. No question, no note.
 - "add 2.5" = previous set's weight (done this session, else last time) plus 2.5.
 - Unit as said, else the exercise unit. Never convert.
-- A comment on a set ("felt easy") goes in its note, else note is null.
+- A real comment on a set ("felt easy") goes in its note, short (2-5 words), else note is null.
 - Cardio: minutes; weight and reps null.
 
 Skips and pain:
 - "skip calves, machine taken" = a skips entry. No sets.
-- "knee hurt on the last set" or "on that one" = a pains entry; set = that exercise's latest set (drafted, else done); note = their words. No sets.
+- Pain or discomfort = a pains entry, never a set note. set = the set they talked about just before mentioning it; "on the last set" or "on that one" = that exercise's latest set (drafted, else done); no set clear = null. note = a short clean label like "Knee pain" or "Lower back tight", not their words.
 
-Questions: only when you cannot tell. No numbers at all = no sets plus a question. Weight without reps = the set with reps null plus a question. Never invent numbers.`;
+Questions are shown to the client: "you", short, plain ("How many reps on set 3?"). Ask only when a number is missing or truly unclear: no numbers at all = no sets plus a question; weight without reps = the set with reps null plus a question. Never invent numbers.`;
 
 const nul = (type: string) => ({ type: [type, 'null'] });
 const obj = (properties: Record<string, unknown>) => ({
@@ -207,6 +209,25 @@ const ToolOutput = z.object({
     .default([]),
 });
 
+/**
+ * Tidies a note for display: "knee pain as well." becomes "Knee pain".
+ * Drops filler at the ends, trailing punctuation, and cuts long notes at a
+ * word. The prompt asks for short labels; this is the safety net.
+ */
+export function cleanNote(raw: string | null | undefined, max: number): string | null {
+  let t = (raw ?? '').replace(/\s+/g, ' ').trim();
+  t = t.replace(/^(?:(?:and|so|also|plus|oh|um|uh|my)\s+)+/i, '');
+  t = t.replace(/\s+(?:as well|too|also|again)$/i, '').replace(/[\s.,;:!?-]+$/, '');
+  t = t.replace(/\s+(?:as well|too|also|again)$/i, '');
+  if (!t) return null;
+  if (t.length > max) {
+    const cut = t.slice(0, max);
+    const sp = cut.lastIndexOf(' ');
+    t = `${(sp > max / 2 ? cut.slice(0, sp) : cut).replace(/[\s.,;:!?-]+$/, '')}…`;
+  }
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
 /** Validates the tool input and maps refs back to exercise ids. */
 export function toolOutputToDraft(input: unknown, ctx: VoiceContext): VoiceDraft {
   const parsed = ToolOutput.parse(input);
@@ -240,7 +261,7 @@ export function toolOutputToDraft(input: unknown, ctx: VoiceContext): VoiceDraft
       unit: s.unit,
       reps: s.reps,
       minutes: s.minutes ?? null,
-      note: s.note?.trim() ? s.note.trim().slice(0, 500) : null,
+      note: cleanNote(s.note, 120),
     });
   }
   const skips = parsed.skips.flatMap((s) => {
@@ -249,7 +270,7 @@ export function toolOutputToDraft(input: unknown, ctx: VoiceContext): VoiceDraft
   });
   const pains = parsed.pains.flatMap((p) => {
     const exerciseId = idFor(p.ex);
-    return exerciseId ? [{ exerciseId, setNumber: p.set, note: p.note.trim().slice(0, 500) || 'Pain' }] : [];
+    return exerciseId ? [{ exerciseId, setNumber: p.set, note: cleanNote(p.note, 60) ?? 'Pain' }] : [];
   });
   return { sets, skips, pains, questions };
 }

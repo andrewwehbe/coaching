@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { parseLocally, mergeDraft } from '../../src/lib/voice/local-parser';
 import { normalizeSpokenNumbers, splitNumberSegments } from '../../src/lib/voice/numbers';
 import { EMPTY_DRAFT } from '../../src/lib/voice/types';
-import { HACK, legsDay, TREAD } from './fixtures';
+import { HACK, LEG_EXT, legsDay, TREAD } from './fixtures';
 
 const sets = (t: string, ctx = legsDay()) =>
   parseLocally(t, ctx).sets.map((s) => [s.setNumber, s.weight, s.unit, s.reps]);
@@ -151,5 +151,70 @@ describe('mergeDraft', () => {
       [2, 70, 8],
       [3, 72.5, 6],
     ]);
+  });
+});
+
+describe("parseLocally: Andrew's 12-17 test (offline simple mode)", () => {
+  const freshLegExt = () => {
+    const ctx = legsDay();
+    ctx.exercises = ctx.exercises.map((e) => (e.id === LEG_EXT ? { ...e, logged: [] } : e));
+    return { ...ctx, currentExerciseId: LEG_EXT, currentSetNumber: 1 };
+  };
+  const said =
+    'So 75 kilos for five reps. And knee pain as well. And on the second set I did around 80 kilos for five. ' +
+    'And I forgot what I did for the third set, so I guess just copy the second one.';
+
+  it('copies set 2 into set 3, pain on set 1, no question', () => {
+    const d = parseLocally(said, freshLegExt());
+    expect(d.sets.map((s) => [s.setNumber, s.weight, s.reps])).toEqual([
+      [1, 75, 5],
+      [2, 80, 5],
+      [3, 80, 5],
+    ]);
+    expect(d.pains).toEqual([{ exerciseId: LEG_EXT, setNumber: 1, note: 'Knee pain' }]);
+    expect(d.questions).toEqual([]);
+  });
+
+  it('"copy the last one" does not read "one" as reps', () => {
+    const d = parseLocally('75 kilos for 5, then 80 for 5, and for the third one just copy the last one', freshLegExt());
+    expect(d.sets.map((s) => [s.setNumber, s.weight, s.reps])).toEqual([
+      [1, 75, 5],
+      [2, 80, 5],
+      [3, 80, 5],
+    ]);
+    expect(d.questions).toEqual([]);
+  });
+
+  it('pain after set 2 goes on set 2', () => {
+    const d = parseLocally(
+      'First set 75 for 5. Second set 80 for 5 and my knee started hurting. Third set same as the second.',
+      freshLegExt(),
+    );
+    expect(d.sets.map((s) => [s.setNumber, s.weight, s.reps])).toEqual([
+      [1, 75, 5],
+      [2, 80, 5],
+      [3, 80, 5],
+    ]);
+    expect(d.pains.map((p) => [p.setNumber, p.note])).toEqual([[2, 'Knee pain']]);
+  });
+
+  it('pain before any set is about the exercise', () => {
+    const d = parseLocally('My lower back is a bit tight today. 75 for 5', freshLegExt());
+    expect(d.pains).toEqual([{ exerciseId: LEG_EXT, setNumber: null, note: 'Lower back pain' }]);
+    expect(d.sets).toHaveLength(1);
+  });
+
+  it('pain on "the last set" with nothing drafted points at the latest done set', () => {
+    const d = parseLocally('knee hurt on the last set', legsDay());
+    expect(d.pains).toEqual([{ exerciseId: HACK, setNumber: 1, note: 'Knee pain' }]);
+    expect(d.sets).toEqual([]);
+    expect(d.questions).toEqual([]);
+  });
+
+  it('pain on "that one" during a fix points at the drafted set', () => {
+    const first = parseLocally('75 for 6', legsDay());
+    const d = parseLocally('my knee hurt on that one', legsDay(), first);
+    expect(d.sets.map((s) => [s.setNumber, s.weight, s.reps])).toEqual([[2, 75, 6]]);
+    expect(d.pains.map((p) => p.setNumber)).toEqual([2]);
   });
 });

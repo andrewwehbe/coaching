@@ -4,11 +4,13 @@
  *   npm run voice-eval            real Haiku + local baseline
  *   npm run voice-eval -- --local local parser only (no API calls)
  *
- * 27 realistic utterances against a fixed legs-day context (no database),
+ * 33 realistic utterances against a fixed legs-day context (no database),
  * each with the exact draft we expect. A case passes when the sets match
  * exactly (exercise, set number, weight, unit, reps, minutes), skips and
- * pain flags match, any expected note word is present, and a question is
- * asked exactly when one is expected. Costs about a cent per full run.
+ * pain flags match (including the pain's set number, or null for the
+ * whole exercise), pain notes are short labels, set notes are short, any
+ * expected note word is present, and a question is asked exactly when one
+ * is expected (no question otherwise). Costs about a cent per full run.
  */
 import { config } from 'dotenv';
 
@@ -30,14 +32,20 @@ type Case = {
   said: string;
   /** Hack squat with nothing logged yet, on set 1. */
   fresh?: boolean;
+  /** This exercise is current, nothing logged on it yet, on set 1. */
+  freshEx?: string;
   current?: string;
   currentSet?: number;
   draft?: ExpSet[];
   sets: ExpSet[];
   skips?: string[];
+  /** [exercise, set]; set null = the exercise in general. Checked exactly. */
   pains?: Array<[string, number | null]>;
+  /** true = a question is required; absent/false = NO question allowed. */
   question?: boolean;
   noteHas?: string;
+  /** Every pain note must contain this (case-insensitive) and be short. */
+  painNoteHas?: string;
   /** Another acceptable set list, for genuinely ambiguous input. */
   orSets?: ExpSet[];
 };
@@ -94,12 +102,36 @@ const CASES: Case[] = [
     sets: [['H', 2, 75, 'kg', 6], ['H', 3, 70, 'kg', 8]] },
   { name: 'fix: pain on the drafted set', said: 'my knee hurt on that one', draft: [['H', 2, 75, 'kg', 6]],
     sets: [['H', 2, 75, 'kg', 6]], pains: [['H', 2]] },
+  // ---- Andrew's real test, 2026-12-17 (Edge, Leg Extension, nothing logged) ----
+  // Pain belongs to the set talked about just before it; "copy the second
+  // one" is a clear instruction, so no question.
+  { name: 'andrew 12-17: pain after set 1, copy the second', freshEx: 'LE',
+    said: 'So 75 kilos for five reps. And knee pain as well. And on the second set I did around 80 kilos for five. And I forgot what I did for the third set, so I guess just copy the second one.',
+    sets: [['LE', 1, 75, 'kg', 5], ['LE', 2, 80, 'kg', 5], ['LE', 3, 80, 'kg', 5]],
+    pains: [['LE', 1]], painNoteHas: 'knee' },
+  { name: 'andrew variant: pain after set 2', freshEx: 'LE',
+    said: 'First set 75 for 5. Second set 80 for 5 and my knee started hurting. Third set same as the second.',
+    sets: [['LE', 1, 75, 'kg', 5], ['LE', 2, 80, 'kg', 5], ['LE', 3, 80, 'kg', 5]],
+    pains: [['LE', 2]], painNoteHas: 'knee' },
+  { name: 'andrew variant: copy the last one', freshEx: 'LE',
+    said: '75 kilos for 5, then 80 for 5, and for the third one just copy the last one',
+    sets: [['LE', 1, 75, 'kg', 5], ['LE', 2, 80, 'kg', 5], ['LE', 3, 80, 'kg', 5]] },
+  { name: 'andrew variant: pain before any set = exercise level', freshEx: 'LE',
+    said: 'My lower back is a bit tight today. 75 for 5, 80 for 5, 80 for 5.',
+    sets: [['LE', 1, 75, 'kg', 5], ['LE', 2, 80, 'kg', 5], ['LE', 3, 80, 'kg', 5]],
+    pains: [['LE', null]], painNoteHas: 'back' },
 ];
 
 function contextFor(c: Case): VoiceContext {
   const base = legsDay();
   if (c.fresh) {
     base.exercises = base.exercises.map((e) => (e.id === HACK ? { ...e, logged: [] } : e));
+    base.currentSetNumber = 1;
+  }
+  if (c.freshEx) {
+    const id = NAMES[c.freshEx];
+    base.exercises = base.exercises.map((e) => (e.id === id ? { ...e, logged: [] } : e));
+    base.currentExerciseId = id;
     base.currentSetNumber = 1;
   }
   if (c.current) base.currentExerciseId = NAMES[c.current];
@@ -142,6 +174,17 @@ function grade(c: Case, got: VoiceDraft): string[] {
   if (wantPains !== havePains) problems.push(`pains: want [${wantPains}] got [${havePains}]`);
   if (!!c.question !== got.questions.length > 0) {
     problems.push(c.question ? 'expected a question, none asked' : `unexpected question: "${got.questions[0]?.text}"`);
+  }
+  if (c.painNoteHas) {
+    for (const p of got.pains) {
+      if (!p.note.toLowerCase().includes(c.painNoteHas) || p.note.length > 40) {
+        problems.push(`pain note should be short and mention "${c.painNoteHas}": got "${p.note}"`);
+      }
+    }
+  }
+  // Set notes stay short (Andrew, 12-17: no transcript fragments on cards).
+  for (const s of got.sets) {
+    if (s.note && s.note.length > 60) problems.push(`set ${s.setNumber} note too long: "${s.note}"`);
   }
   if (c.noteHas && !got.sets.some((s) => s.note?.toLowerCase().includes(c.noteHas!))) {
     problems.push(`no note containing "${c.noteHas}"`);

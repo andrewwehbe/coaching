@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   buildUserMessage,
+  cleanNote,
   dropEchoedSets,
   estimatePromptTokens,
   toolOutputToDraft,
@@ -60,6 +61,25 @@ describe('buildUserMessage', () => {
   });
 });
 
+describe('cleanNote', () => {
+  it.each([
+    ['knee pain as well.', 'Knee pain'],
+    ['and my knee hurt too', 'Knee hurt'],
+    ['  felt easy!  ', 'Felt easy'],
+    ['', null],
+    ['   .  ', null],
+  ])('%s -> %s', (raw, out) => {
+    expect(cleanNote(raw, 60)).toBe(out);
+  });
+
+  it('cuts a long note at a word', () => {
+    const n = cleanNote('the left knee was a little bit sore on the way down but fine at the top', 30)!;
+    expect(n.length).toBeLessThanOrEqual(31);
+    expect(n.endsWith('…')).toBe(true);
+    expect(n).toBe('The left knee was a little…');
+  });
+});
+
 describe('toolOutputToDraft', () => {
   const ctx = legsDay();
 
@@ -77,9 +97,9 @@ describe('toolOutputToDraft', () => {
       ctx,
     );
     expect(d.sets.map((s) => [s.exerciseId, s.setNumber])).toEqual([[HACK, 2], [CURL, 1]]);
-    expect(d.sets[1].note).toBe('felt easy');
+    expect(d.sets[1].note).toBe('Felt easy');
     expect(d.skips[0].exerciseId).toBe(ctx.exercises[3].id);
-    expect(d.pains[0]).toEqual({ exerciseId: HACK, setNumber: 3, note: 'knee hurt' });
+    expect(d.pains[0]).toEqual({ exerciseId: HACK, setNumber: 3, note: 'Knee hurt' });
   });
 
   it('turns an unknown ref into a question instead of a wrong write', () => {

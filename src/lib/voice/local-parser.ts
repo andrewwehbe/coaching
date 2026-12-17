@@ -7,23 +7,41 @@
  *   "72.5 kg 7 reps"            unit and reps words
  *   "set 2, 75 for 6"           explicit set number
  *   "same as last time"         copy last session's sets
+ *   "copy the second one"       repeat a set from this message (or done)
+ *   "knee pain" after a set     a pain flag on that set
  *   "no, the last one was 6"    fix the last row of the current draft
  *
  * It only ever touches the current exercise. Anything it cannot read
- * becomes a question rather than a guess.
+ * becomes a question rather than a guess. Client-safe (no server imports):
+ * the review sheet runs it on the phone when there is no signal.
  */
 import { normalizeSpokenNumbers } from './numbers';
-import type { DraftSet, Unit, VoiceContext, VoiceDraft, VoiceExercise } from './types';
+import type { DraftPain, DraftSet, Unit, VoiceContext, VoiceDraft, VoiceExercise } from './types';
 
 const KG_WORDS = new Set(['kg', 'kgs', 'kilo', 'kilos', 'kilogram', 'kilograms', 'k']);
 const LB_WORDS = new Set(['lb', 'lbs', 'pound', 'pounds']);
 const CONNECTORS = new Set(['for', 'x', 'by', 'times']);
 const REPS_WORDS = new Set(['rep', 'reps', 'repetitions']);
 const MIN_WORDS = new Set(['min', 'mins', 'minute', 'minutes']);
-const ORDINALS: Record<string, number> = {
+// Null prototype so a word like "constructor" is never an ordinal.
+const ORDINALS: Record<string, number> = Object.assign(Object.create(null), {
   first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6,
   '1st': 1, '2nd': 2, '3rd': 3, '4th': 4, '5th': 5, '6th': 6,
-};
+});
+
+/** Words that report pain or discomfort. */
+const PAIN_WORDS = new Set([
+  'pain', 'painful', 'hurt', 'hurts', 'hurting', 'sore', 'ache', 'aches', 'aching',
+  'tight', 'tweaked', 'pinch', 'pinching', 'twinge',
+]);
+const BODY_PARTS = new Set([
+  'knee', 'knees', 'back', 'shoulder', 'shoulders', 'elbow', 'elbows', 'wrist', 'wrists',
+  'hip', 'hips', 'neck', 'ankle', 'ankles', 'hamstring', 'hamstrings', 'quad', 'quads',
+  'groin', 'chest', 'glute', 'glutes', 'calf', 'foot', 'feet', 'hand', 'hands',
+]);
+/** Words that point back at a set: "copy the last one", "on that one". */
+const BACK_REF = new Set(['last', 'previous', 'that', 'this']);
+const SENTENCE_END = new Set(['.', '!', '?']);
 
 const NO_NUMBERS_QUESTION =
   "I didn't catch any numbers. Say it again, or type it like 72.5 for 7.";
@@ -41,20 +59,51 @@ function currentExercise(ctx: VoiceContext): VoiceExercise | undefined {
   return ctx.exercises.find((e) => e.id === ctx.currentExerciseId);
 }
 
-/** Parses an utterance about the current exercise into sets. */
-function parseSets(text: string, ex: VoiceExercise, startSet: number): DraftSet[] {
+/** "knee pain" / "my knee hurt" / "hurt my back" -> "Knee pain", else "Pain". */
+function painNote(tokens: string[], at: number): string {
+  for (const j of [at - 1, at - 2, at - 3, at - 4, at - 5, at + 1, at + 2]) {
+    const w = tokens[j];
+    if (!w || !BODY_PARTS.has(w)) continue;
+    const part = w === 'back' && tokens[j - 1] === 'lower' ? 'lower back' : w;
+    return `${part.charAt(0).toUpperCase()}${part.slice(1)} pain`;
+  }
+  return 'Pain';
+}
+
+/** Parses an utterance about the current exercise into sets and pain flags. */
+function parseSets(
+  text: string,
+  ex: VoiceExercise,
+  startSet: number,
+  draftRows: DraftSet[] = [],
+): { rows: DraftSet[]; pains: DraftPain[] } {
   const ordinals = text.replace(
     /\b(first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th) set\b/g,
     (_, o: string) => `set ${ORDINALS[o]}`,
   );
-  const tokens = ordinals.match(/\d+(?:\.\d+)?|[a-z]+|[,;]/g) ?? [];
+  const tokens = ordinals.match(/\d+(?:\.\d+)?|[a-z]+|[,;.!?]/g) ?? [];
   const rows: DraftSet[] = [];
+  const pains: DraftPain[] = [];
+  let painSentence = -1; // one pain flag per sentence
   let nextSet = startSet;
   let explicitSet: number | null = null;
   let weight: number | null = null;
   let unit: Unit = ex.unit;
 
-  const emit = (w: number | null, r: number | null, minutes: number | null = null) => {
+  /** A set this message, the draft or this session already has. */
+  const findSet = (n: number) =>
+    rows.find((x) => x.setNumber === n) ??
+    draftRows.find((x) => x.exerciseId === ex.id && x.setNumber === n) ??
+    ex.logged.find((x) => x.setNumber === n);
+  const latestSetNumber = (): number | null => {
+    if (rows.length) return rows[rows.length - 1].setNumber;
+    const mine = draftRows.filter((x) => x.exerciseId === ex.id);
+    if (mine.length) return mine[mine.length - 1].setNumber;
+    return ex.logged.length ? ex.logged[ex.logged.length - 1].setNumber : null;
+  };
+  const sentenceAt = (i: number) => tokens.slice(0, i).filter((x) => SENTENCE_END.has(x)).length;
+
+  const emit =(w: number | null, r: number | null, minutes: number | null = null) => {
     const setNumber = explicitSet ?? nextSet;
     explicitSet = null;
     nextSet = setNumber + 1;
@@ -78,6 +127,64 @@ function parseSets(text: string, ex: VoiceExercise, startSet: number): DraftSet[
     if (t === 'set' && isNum(tokens[i + 1])) {
       explicitSet = Math.round(Number(tokens[i + 1]));
       i++;
+      continue;
+    }
+    // "the third one" ("one" is already "1"): a set number, not reps.
+    if (ORDINALS[t] && tokens[i + 1] === '1') {
+      explicitSet = ORDINALS[t];
+      i++;
+      continue;
+    }
+    // "on that one", "the last one": a pointer, not reps.
+    if (BACK_REF.has(t) && tokens[i + 1] === '1') {
+      i++;
+      continue;
+    }
+
+    // "copy the second one", "same as set 2", "copy the last one": repeat
+    // that set's numbers. ("same as last time" is handled before this.)
+    if (t === 'copy' || t === 'repeat' || (t === 'same' && tokens[i + 1] === 'as')) {
+      let source: number | null = null;
+      let j = i + 1;
+      for (; j < Math.min(tokens.length, i + 6); j++) {
+        const w = tokens[j];
+        if (w === 'set' && isNum(tokens[j + 1])) {
+          source = Math.round(Number(tokens[++j]));
+          break;
+        }
+        if (ORDINALS[w]) {
+          source = ORDINALS[w];
+          break;
+        }
+        if (w === 'last' || w === 'previous' || w === 'that') {
+          source = latestSetNumber();
+          break;
+        }
+        if (SENTENCE_END.has(w) || w === ',' || isNum(w)) break;
+      }
+      const src = source != null ? findSet(source) : undefined;
+      if (src && src.weight != null && src.reps != null) {
+        if (tokens[j + 1] === '1' || tokens[j + 1] === 'set') j++; // "the second one"
+        unit = src.unit ?? ex.unit;
+        weight = src.weight;
+        emit(src.weight, src.reps);
+        i = j;
+        continue;
+      }
+    }
+
+    // Pain: flag the set talked about just before it. "On the last set" or
+    // "that one" points at the latest set; nothing before it means the
+    // exercise in general.
+    if (PAIN_WORDS.has(t)) {
+      const sentence = sentenceAt(i);
+      if (sentence !== painSentence) {
+        painSentence = sentence;
+        const after = tokens.slice(i + 1, i + 6).join(' ');
+        const pointsBack = /\b(?:last|that|this) (?:1|set)\b/.test(after);
+        const setNumber = pointsBack ? latestSetNumber() : rows.length ? rows[rows.length - 1].setNumber : null;
+        pains.push({ exerciseId: ex.id, setNumber, note: painNote(tokens, i) });
+      }
       continue;
     }
     if (!isNum(t)) continue;
@@ -145,7 +252,7 @@ function parseSets(text: string, ex: VoiceExercise, startSet: number): DraftSet[
       continue;
     }
   }
-  return rows;
+  return { rows, pains };
 }
 
 /** Applies a correction like "the last one was 6" to an existing draft. */
@@ -225,14 +332,15 @@ export function parseLocally(
     return draft ? mergeDraft(draft, { ...empty, sets: rows }) : { ...empty, sets: rows };
   }
 
-  const rows = parseSets(text, ex, ctx.currentSetNumber);
-  if (rows.length === 0) {
+  const { rows, pains } = parseSets(text, ex, ctx.currentSetNumber, draft?.sets ?? []);
+  if (rows.length === 0 && pains.length === 0) {
     return {
       ...(draft ?? empty),
       questions: [{ exerciseId: ex.id, setNumber: null, text: NO_NUMBERS_QUESTION }],
     };
   }
-  const merged = draft ? mergeDraft(draft, { ...empty, sets: rows }) : { ...empty, sets: rows };
+  const found: VoiceDraft = { ...empty, sets: rows, pains };
+  const merged = draft ? mergeDraft(draft, found) : found;
   const questions = merged.sets
     .filter((r) => r.exerciseId === ex.id && !ex.isCardio && (r.weight == null || r.reps == null))
     .map((r) => ({
