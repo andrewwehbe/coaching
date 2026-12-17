@@ -17,9 +17,9 @@ export type ClaudeParseResult = {
 
 let cached: Anthropic | null = null;
 function client(): Anthropic {
-  // 12s total budget: a client mid-set will not wait longer than that,
+  // 25s total budget (long lists take longer): past that a client mid-set will not wait,
   // and the local parser is a fine answer if Claude is slow.
-  cached ??= new Anthropic({ timeout: 12_000, maxRetries: 1 });
+  cached ??= new Anthropic({ timeout: 25_000, maxRetries: 1 });
   return cached;
 }
 
@@ -35,7 +35,7 @@ export async function parseWithClaude(
 ): Promise<ClaudeParseResult> {
   const response = await anthropic.messages.create({
     model: VOICE_MODEL,
-    max_tokens: 1024,
+    max_tokens: 4096, // room for long lists of sets in one go
     output_config: { effort: 'low' },
     system: SYSTEM_PROMPT,
     tools: [{ ...LOG_DRAFT_TOOL, strict: true }],

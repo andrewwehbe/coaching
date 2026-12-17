@@ -31,7 +31,10 @@ describe('buildUserMessage', () => {
   it('a normal day keeps the history of every exercise', () => {
     const msg = buildUserMessage(legsDay(), 'same as last time for the curls');
     expect(msg).toContain('Seated Hamstring Curl | 2x5-8 | lb | done - | last 1:120x8 2:120x7');
-    expect(estimatePromptTokens(msg)).toBeLessThanOrEqual(MAX_PROMPT_TOKENS);
+    // Context budget plus the transcript itself (transcripts have no length limit).
+    expect(estimatePromptTokens(msg)).toBeLessThanOrEqual(
+      MAX_PROMPT_TOKENS + estimatePromptTokens('102.5 for 10, 10, 9 and 8'),
+    );
   });
 
   it('stays inside the token budget even for a long workout', () => {
@@ -48,7 +51,10 @@ describe('buildUserMessage', () => {
       currentExerciseId: 'id-7',
     };
     const msg = buildUserMessage(many, '102.5 for 10, 10, 9 and 8');
-    expect(estimatePromptTokens(msg)).toBeLessThanOrEqual(MAX_PROMPT_TOKENS);
+    // Context budget plus the transcript itself (transcripts have no length limit).
+    expect(estimatePromptTokens(msg)).toBeLessThanOrEqual(
+      MAX_PROMPT_TOKENS + estimatePromptTokens('102.5 for 10, 10, 9 and 8'),
+    );
     // The current exercise keeps its history.
     expect(msg).toContain('e8* Some Long Exercise Name Number 7 | 3x5-8 | kg | done 1:102.5x10');
   });

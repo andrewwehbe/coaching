@@ -169,7 +169,9 @@ export function buildUserMessage(ctx: VoiceContext, transcript: string, draft?: 
         ? `\nCurrent draft: ${renderDraft(draft, ctx)}`
         : '') +
       `\nThey said: "${transcript.replace(/"/g, "'")}"`;
-    if (estimatePromptTokens(msg) <= MAX_PROMPT_TOKENS) break;
+    // The budget is for workout context; a long transcript is added on top
+    // so it never forces the history out.
+    if (estimatePromptTokens(msg) <= MAX_PROMPT_TOKENS + estimatePromptTokens(transcript)) break;
   }
   return msg;
 }

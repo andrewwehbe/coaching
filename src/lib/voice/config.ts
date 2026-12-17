@@ -9,14 +9,12 @@
  */
 export const VOICE_LANG = 'en-US';
 
-/** Stop listening after this long without new speech. */
-export const SILENCE_STOP_MS = 1500;
-
-/** Give up if nothing at all is heard for this long after opening the mic. */
-export const NO_SPEECH_STOP_MS = 7000;
-
-/** Hard cap on one listening turn. */
-export const MAX_LISTEN_MS = 30000;
+/**
+ * No pause, length or time limit on listening (Andrew, 2026-12-17: "I don't
+ * want any limit"). The person ends it by releasing or tapping the mic. The
+ * only guard: a mic left open with nothing said for this long closes.
+ */
+export const IDLE_STOP_MS = 60_000;
 
 /** A press longer than this is hold-to-talk; shorter is tap-to-toggle. */
 export const HOLD_THRESHOLD_MS = 350;
@@ -34,8 +32,11 @@ export const VOICE_MODEL = 'claude-haiku-5-5';
  */
 export const MAX_PROMPT_TOKENS = 2000;
 
-/** Longest transcript we accept. */
-export const MAX_TRANSCRIPT_CHARS = 400;
+/**
+ * Abuse guard only, not a product limit: about 1,000 spoken words, several
+ * minutes of talking. Real logging never gets near it.
+ */
+export const MAX_TRANSCRIPT_CHARS = 6000;
 
 /** Basic per-session rate limit for the parse route. */
 export const RATE_LIMIT_MAX = 20;

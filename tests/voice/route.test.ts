@@ -29,6 +29,7 @@ vi.mock('@/lib/voice/claude-parser', () => ({
 
 import { POST } from '../../src/app/api/client/voice/parse/route';
 import { resetVoiceRateLimit } from '../../src/lib/voice/rate-limit';
+import { MAX_TRANSCRIPT_CHARS } from '../../src/lib/voice/config';
 
 const OWNED = {
   user: { type: 'client', id: 'client-1', name: 'Andrew', greetingName: 'Andrew', active: true },
@@ -82,7 +83,7 @@ describe('POST /api/client/voice/parse', () => {
   it('400 on a bad payload', async () => {
     expect((await call(body({ transcript: '' }))).status).toBe(400);
     expect((await call(body({ workoutId: 'nope' }))).status).toBe(400);
-    expect((await call(body({ transcript: 'x'.repeat(500) }))).status).toBe(400);
+    expect((await call(body({ transcript: 'x'.repeat(MAX_TRANSCRIPT_CHARS + 1) }))).status).toBe(400);
   });
 
   it('400 when the exercise is not in the workout', async () => {

@@ -1,21 +1,21 @@
 'use client';
 
 /**
- * Mic capture for voice logging: live words from the Web Speech API plus a
- * mic-level analyser for the waveform. Stops on release/tap, after
- * SILENCE_STOP_MS without new words, or at MAX_LISTEN_MS.
+ * Mic capture for voice logging: live words from the Web Speech API.
+ *
+ * No length or pause limit: listening ends only when the person releases
+ * the mic (hold-to-talk) or taps it again (tap-to-toggle). Browsers end a
+ * recognition session on their own after a pause or a minute or so; when
+ * that happens we start a new session and keep the words heard so far.
+ * The one guard is IDLE_STOP_MS: a mic left open with nothing said for that
+ * long closes itself.
  *
  * Browser speech recognition is the only transcriber today; see
  * src/lib/voice/server-transcription.ts for the server-side hook.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import {
-  MAX_LISTEN_MS,
-  NO_SPEECH_STOP_MS,
-  SILENCE_STOP_MS,
-  VOICE_LANG,
-} from '@/lib/voice/config';
+import { IDLE_STOP_MS, VOICE_LANG } from '@/lib/voice/config';
 
 // Minimal Web Speech typings (not in TypeScript's DOM lib).
 type SpeechAlternative = { transcript: string };
@@ -36,8 +36,17 @@ interface SpeechRecognitionLike {
 }
 type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
 
-/** Off: a parallel mic stream blanks the recogniser's transcripts. */
-const ENABLE_LEVEL_METER = false;
+/**
+ * No level meter: opening a second mic stream next to the recogniser makes
+ * Edge and Chrome on Windows return empty transcripts (tested 2026-12-17:
+ * recognition works alone, returns blank finals with a parallel
+ * getUserMedia, with or without echo cancellation). iOS had the same
+ * problem. The waveform shows its idle animation instead.
+ */
+
+/** Restarts that fail this fast, this many times in a row, end the turn. */
+const FAST_FAIL_MS = 1000;
+const MAX_FAST_FAILS = 3;
 
 function speechCtor(): SpeechRecognitionCtor | null {
   if (typeof window === 'undefined') return null;
@@ -46,6 +55,10 @@ function speechCtor(): SpeechRecognitionCtor | null {
     webkitSpeechRecognition?: SpeechRecognitionCtor;
   };
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
+
+function join(...parts: string[]): string {
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
 }
 
 export type CaptureStatus = 'idle' | 'listening' | 'stopping';
@@ -59,18 +72,21 @@ export function useVoiceCapture(opts: {
   const [status, setStatus] = useState<CaptureStatus>('idle');
   const [text, setText] = useState('');
   const [problem, setProblem] = useState<CaptureProblem>(null);
-  /** Live analyser for the waveform; null when the mic stream is unavailable. */
-  const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
+  /** Always null now (see the note above); kept so the waveform API is unchanged. */
+  const analyser: AnalyserNode | null = null;
 
   const recRef = useRef<SpeechRecognitionLike | null>(null);
+  /** Words from earlier recognition sessions in this turn. */
+  const keptRef = useRef('');
+  /** Final and interim words from the current session. */
   const finalRef = useRef('');
   const interimRef = useRef('');
-  const startedAtRef = useRef(0);
-  const lastWordAtRef = useRef(0);
+  const lastActivityRef = useRef(0);
+  const sessionStartRef = useRef(0);
+  const fastFailsRef = useRef(0);
   const tickRef = useRef<number | null>(null);
   const endFallbackRef = useRef<number | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const audioCtxRef = useRef<AudioContext | null>(null);
+  const stoppingRef = useRef(false);
   const doneRef = useRef(false);
   const problemRef = useRef<CaptureProblem>(null);
   const onDoneRef = useRef(opts.onDone);
@@ -82,14 +98,6 @@ export function useVoiceCapture(opts: {
     setSupported(speechCtor() != null);
   }, []);
 
-  const releaseAudio = useCallback(() => {
-    streamRef.current?.getTracks().forEach((t) => t.stop());
-    streamRef.current = null;
-    void audioCtxRef.current?.close().catch(() => {});
-    audioCtxRef.current = null;
-    setAnalyser(null);
-  }, []);
-
   const clearTimers = useCallback(() => {
     if (tickRef.current != null) window.clearInterval(tickRef.current);
     if (endFallbackRef.current != null) window.clearTimeout(endFallbackRef.current);
@@ -97,21 +105,89 @@ export function useVoiceCapture(opts: {
     endFallbackRef.current = null;
   }, []);
 
+  const allWords = () => join(keptRef.current, finalRef.current, interimRef.current);
+
   /** Ends the turn exactly once and hands the words over. */
   const finish = useCallback(() => {
     if (doneRef.current) return;
     doneRef.current = true;
     clearTimers();
-    releaseAudio();
     recRef.current = null;
     setStatus('idle');
-    const words = `${finalRef.current} ${interimRef.current}`.replace(/\s+/g, ' ').trim();
-    onDoneRef.current(words, problemRef.current);
-  }, [clearTimers, releaseAudio]);
+    const words = allWords();
+    // Words were heard: a late "no-speech" from a restarted session is noise.
+    onDoneRef.current(words, words ? (problemRef.current === 'no-speech' ? null : problemRef.current) : problemRef.current);
+  }, [clearTimers]);
+
+  /** Opens one recognition session. Returns false if the browser refused. */
+  const openSession = useCallback((): boolean => {
+    const Ctor = speechCtor();
+    if (!Ctor) return false;
+    const rec = new Ctor();
+    rec.lang = VOICE_LANG;
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+    finalRef.current = '';
+    interimRef.current = '';
+
+    rec.onresult = (e) => {
+      let fin = '';
+      let interim = '';
+      for (let i = 0; i < e.results.length; i++) {
+        const r = e.results[i];
+        if (r.isFinal) fin += r[0].transcript + ' ';
+        else interim += r[0].transcript + ' ';
+      }
+      finalRef.current = fin.trim();
+      interimRef.current = interim.trim();
+      lastActivityRef.current = Date.now();
+      fastFailsRef.current = 0;
+      setText(allWords());
+    };
+    rec.onerror = (e) => {
+      if (e.error === 'aborted') return;
+      const p: CaptureProblem =
+        e.error === 'not-allowed' || e.error === 'service-not-allowed'
+          ? 'denied'
+          : e.error === 'no-speech'
+            ? 'no-speech'
+            : 'error';
+      problemRef.current = p;
+      setProblem(p);
+      // Permission problems will not fix themselves on a restart.
+      if (p === 'denied') stoppingRef.current = true;
+    };
+    rec.onend = () => {
+      if (doneRef.current) return;
+      // Keep this session's words before anything else happens.
+      keptRef.current = join(keptRef.current, finalRef.current, interimRef.current);
+      finalRef.current = '';
+      interimRef.current = '';
+      if (stoppingRef.current) {
+        finish();
+        return;
+      }
+      // The browser ended the session by itself: listen again.
+      const quick = Date.now() - sessionStartRef.current < FAST_FAIL_MS;
+      fastFailsRef.current = quick ? fastFailsRef.current + 1 : 0;
+      if (fastFailsRef.current >= MAX_FAST_FAILS || !openSession()) finish();
+    };
+
+    try {
+      rec.start();
+    } catch {
+      return false;
+    }
+    recRef.current = rec;
+    sessionStartRef.current = Date.now();
+    return true;
+  }, [finish]);
 
   const stop = useCallback(() => {
     const rec = recRef.current;
     if (!rec || doneRef.current) return;
+    stoppingRef.current = true;
     setStatus('stopping');
     try {
       rec.stop(); // final results arrive, then onend -> finish()
@@ -126,6 +202,7 @@ export function useVoiceCapture(opts: {
   /** Abandons the turn without calling onDone. */
   const cancel = useCallback(() => {
     doneRef.current = true;
+    stoppingRef.current = true;
     clearTimers();
     try {
       recRef.current?.abort();
@@ -133,103 +210,34 @@ export function useVoiceCapture(opts: {
       /* already stopped */
     }
     recRef.current = null;
-    releaseAudio();
     setStatus('idle');
-  }, [clearTimers, releaseAudio]);
+  }, [clearTimers]);
 
   const start = useCallback(() => {
-    const Ctor = speechCtor();
-    if (!Ctor || recRef.current) return false;
+    if (!speechCtor() || recRef.current) return false;
+    keptRef.current = '';
     finalRef.current = '';
     interimRef.current = '';
     doneRef.current = false;
+    stoppingRef.current = false;
+    fastFailsRef.current = 0;
     setText('');
     setProblem(null);
     problemRef.current = null;
 
-    const rec = new Ctor();
-    rec.lang = VOICE_LANG;
-    rec.continuous = true;
-    rec.interimResults = true;
-    rec.maxAlternatives = 1;
-    rec.onresult = (e) => {
-      let fin = '';
-      let interim = '';
-      for (let i = 0; i < e.results.length; i++) {
-        const r = e.results[i];
-        if (r.isFinal) fin += r[0].transcript + ' ';
-        else interim += r[0].transcript + ' ';
-      }
-      finalRef.current = fin.trim();
-      interimRef.current = interim.trim();
-      lastWordAtRef.current = Date.now();
-      setText(`${fin}${interim}`.replace(/\s+/g, ' ').trim());
-    };
-    rec.onerror = (e) => {
-      const p: CaptureProblem =
-        e.error === 'not-allowed' || e.error === 'service-not-allowed'
-          ? 'denied'
-          : e.error === 'no-speech'
-            ? 'no-speech'
-            : e.error === 'aborted'
-              ? null
-              : 'error';
-      problemRef.current = p;
-      setProblem(p);
-    };
-    rec.onend = () => finish();
-
-    try {
-      rec.start();
-    } catch {
+    if (!openSession()) {
       setProblem('error');
       return false;
     }
-    recRef.current = rec;
-    startedAtRef.current = Date.now();
-    lastWordAtRef.current = 0;
+    lastActivityRef.current = Date.now();
     setStatus('listening');
 
+    // Only guard: a mic left open with nothing said for IDLE_STOP_MS.
     tickRef.current = window.setInterval(() => {
-      const now = Date.now();
-      const heard = lastWordAtRef.current > 0;
-      if (heard && now - lastWordAtRef.current > SILENCE_STOP_MS) stop();
-      else if (!heard && now - startedAtRef.current > NO_SPEECH_STOP_MS) stop();
-      else if (now - startedAtRef.current > MAX_LISTEN_MS) stop();
-    }, 150);
-
-    // Waveform: no second mic stream. Opening one next to the recogniser
-    // makes Edge and Chrome on Windows return empty transcripts (tested
-    // 2026-12-17: recognition works alone, returns blank finals with a
-    // parallel getUserMedia, with or without echo cancellation). iOS had the
-    // same problem. The waveform shows its idle animation instead.
-    if (ENABLE_LEVEL_METER && navigator.mediaDevices?.getUserMedia) {
-      navigator.mediaDevices
-        .getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
-        .then((stream) => {
-          if (doneRef.current) {
-            stream.getTracks().forEach((t) => t.stop());
-            return;
-          }
-          const Ctx =
-            window.AudioContext ??
-            (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-          if (!Ctx) return;
-          const ctx = new Ctx();
-          const node = ctx.createAnalyser();
-          node.fftSize = 256;
-          node.smoothingTimeConstant = 0.7;
-          ctx.createMediaStreamSource(stream).connect(node);
-          streamRef.current = stream;
-          audioCtxRef.current = ctx;
-          setAnalyser(node);
-        })
-        .catch(() => {
-          /* waveform is decoration; recognition can still work */
-        });
-    }
+      if (Date.now() - lastActivityRef.current > IDLE_STOP_MS) stop();
+    }, 1000);
     return true;
-  }, [finish, stop]);
+  }, [openSession, stop]);
 
   useEffect(() => () => cancel(), [cancel]);
 

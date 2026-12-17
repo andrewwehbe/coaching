@@ -9,7 +9,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 
-import { HOLD_THRESHOLD_MS } from '@/lib/voice/config';
+import { HOLD_THRESHOLD_MS, MAX_TRANSCRIPT_CHARS } from '@/lib/voice/config';
 import { parseLocally } from '@/lib/voice/local-parser';
 import { splitNumberSegments } from '@/lib/voice/numbers';
 import { countLoggable, rowProblem } from '@/lib/voice/payload';
@@ -125,7 +125,7 @@ export function VoiceLogger({
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
             workoutId,
-            transcript: text.slice(0, 400),
+            transcript: text.slice(0, MAX_TRANSCRIPT_CHARS),
             currentExerciseId: currentId,
             currentSetNumber,
             defaultUnit,
@@ -341,7 +341,7 @@ export function VoiceLogger({
                 onChange={(e) => setTyped(e.target.value)}
                 placeholder={draft ? 'Type a fix, like: the last one was 6' : 'Type what you did, like: 72.5 for 7, 7, 6'}
                 aria-label={draft ? 'Type a fix' : 'Type what you did'}
-                maxLength={400}
+                maxLength={MAX_TRANSCRIPT_CHARS}
                 autoFocus={phase === 'text'}
                 className="h-12 min-w-0 flex-1 rounded-[14px] border border-white/[0.07] bg-white/[0.04] px-3.5 text-text placeholder:text-faint focus:border-primary/60 focus:outline-none focus:ring-2 focus:ring-primary/20"
               />
