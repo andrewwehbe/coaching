@@ -13,7 +13,7 @@ import { UNDO_WINDOW_MS, voiceLoggingEnabled } from '@/lib/voice/config';
 import { applyBodiesToState, draftToSetBodies, type SetBody } from '@/lib/voice/payload';
 import type { DraftPain, DraftSkip, VoiceDraft } from '@/lib/voice/types';
 import { PrOverlay } from './pr-overlay';
-import { VoiceLogger } from './voice/voice-logger';
+import { VoiceLogger, type VoiceRecord } from './voice/voice-logger';
 import {
   advanceFrom,
   CoachNoteCard,
@@ -502,6 +502,7 @@ export function WorkoutSession({
     pains: DraftPain[],
     prevState: ExerciseState[],
     touched: Set<string>,
+    record: VoiceRecord,
   ) {
     // On a hard failure keep what already saved and roll back the rest.
     const rollbackFrom = (i: number, message: string) => {
@@ -546,12 +547,23 @@ export function WorkoutSession({
         });
         if (!res.ok && res.status !== 202) toast("Couldn't send the pain report. Use Report pain.", 'danger');
       }
+      // Bookkeeping for the coach (voice_logs): which turns were logged and
+      // what was sent. Same offline queue, after the sets, so it syncs when
+      // signal returns. Its failure never touches the sets.
+      if (record.ids.length || record.offline.length) {
+        void enqueueAndSend('/api/client/voice/logged', {
+          workoutId,
+          ids: record.ids,
+          offline: record.offline,
+          final: { sets: bodies, skips, pains },
+        }).catch(() => {});
+      }
     } catch {
       rollbackFrom(i, "Couldn't save the voice sets. Try again.");
     }
   }
 
-  function commitVoiceDraft(d: VoiceDraft) {
+  function commitVoiceDraft(d: VoiceDraft, record: VoiceRecord) {
     if (!current) return;
     pendingVoiceRef.current?.send(); // an earlier commit goes out first
     const { bodies } = draftToSetBodies(d, state.map((e) => ({ id: e.id, isCardio: e.isCardio })));
@@ -592,7 +604,7 @@ export function WorkoutSession({
     const send = () => {
       if (settled) return;
       finish();
-      const run = sendVoice(bodies, skips, pains, prevState, touched);
+      const run = sendVoice(bodies, skips, pains, prevState, touched, record);
       inflightVoiceRef.current = run;
       void run.finally(() => {
         if (inflightVoiceRef.current === run) inflightVoiceRef.current = null;

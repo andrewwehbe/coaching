@@ -6,13 +6,18 @@
  * understand (/api/client/voice/parse) -> review and fix (speak again,
  * type a fix, or tap a number) -> confirm. Confirming hands the draft to
  * the logger, which writes it through the normal set route.
+ *
+ * No signal (or the parse request fails on the network, or the server rate
+ * limits): the local parser runs right here on the phone ("simple mode").
+ * The sets still log through the offline queue and sync later.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 
 import { HOLD_THRESHOLD_MS, MAX_TRANSCRIPT_CHARS } from '@/lib/voice/config';
 import { parseLocally } from '@/lib/voice/local-parser';
 import { splitNumberSegments } from '@/lib/voice/numbers';
-import { countLoggable, rowProblem } from '@/lib/voice/payload';
+import { countLoggable, draftToSetBodies, rowProblem } from '@/lib/voice/payload';
+import { flagDraft, rowKey, rowSignature, type PlausibilityFlag } from '@/lib/voice/plausibility';
 import type { CtxSet, DraftSet, Unit, VoiceContext, VoiceDraft } from '@/lib/voice/types';
 import type { LoggedSet } from '../shared';
 import { useVoiceCapture } from './use-voice-capture';
@@ -31,6 +36,39 @@ export type VoiceExercise = {
 };
 
 type Phase = 'listening' | 'thinking' | 'review' | 'text';
+
+/** The server gives Claude 25s; past this the phone reads it itself. */
+const PARSE_TIMEOUT_MS = 30_000;
+
+/** Why the last turn was read on the phone instead of the server. */
+type DeviceReason = 'offline' | 'limited' | 'error';
+
+/** A turn the phone parsed itself; written to voice_logs when logged. */
+export type OfflineTurn = {
+  id: string;
+  transcript: string;
+  exerciseId: string;
+  draft: VoiceDraft;
+  createdAt: string;
+};
+
+/** What the sheet hands over with a confirmed draft, for voice_logs. */
+export type VoiceRecord = {
+  /** voice_logs ids the parse route returned for this sheet's turns. */
+  ids: string[];
+  offline: OfflineTurn[];
+};
+
+/** crypto.randomUUID is missing on plain-http LAN testing; v4 by hand then. */
+function uuid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const b = new Uint8Array(16);
+  crypto.getRandomValues(b);
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
 
 const toCtxSets = (sets: LoggedSet[]): CtxSet[] =>
   sets
@@ -87,7 +125,7 @@ export function VoiceLogger({
   currentId: string;
   currentSetNumber: number;
   defaultUnit: Unit;
-  onCommit: (draft: VoiceDraft) => void;
+  onCommit: (draft: VoiceDraft, record: VoiceRecord) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [phase, setPhase] = useState<Phase>('listening');
@@ -96,6 +134,10 @@ export function VoiceLogger({
   const [draft, setDraft] = useState<VoiceDraft | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [typed, setTyped] = useState('');
+  const [deviceReason, setDeviceReason] = useState<DeviceReason | null>(null);
+  /** Flagged rows the client confirmed: row key -> the numbers they confirmed. */
+  const [confirmed, setConfirmed] = useState<Map<string, string>>(() => new Map());
+  const turnsRef = useRef<{ ids: string[]; offline: OfflineTurn[] }>({ ids: [], offline: [] });
   const fixTurnRef = useRef(false);
   const draftRef = useRef<VoiceDraft | null>(null);
   useEffect(() => {
@@ -116,34 +158,68 @@ export function VoiceLogger({
       setMessage(null);
       setPhase('thinking');
       const ctx = buildContext(exercises, currentId, currentSetNumber, defaultUnit);
+      const transcript = text.slice(0, MAX_TRANSCRIPT_CHARS);
       let next: VoiceDraft | null = null;
-      try {
-        const logged: Record<string, CtxSet[]> = {};
-        for (const e of ctx.exercises) if (e.logged.length) logged[e.id] = e.logged;
-        const res = await fetch('/api/client/voice/parse', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            workoutId,
-            transcript: text.slice(0, MAX_TRANSCRIPT_CHARS),
-            currentExerciseId: currentId,
-            currentSetNumber,
-            defaultUnit,
-            draft: base,
-            logged,
-          }),
-        });
-        if (res.ok) {
-          next = ((await res.json()) as { draft: VoiceDraft }).draft;
-        } else if (res.status === 429) {
-          const j = await res.json().catch(() => ({}));
-          setMessage(j.error ?? 'Too many voice requests. Using the simple reader for now.');
+      let logId: string | null = null;
+      // No signal: don't wait on a request that cannot work.
+      let reason: DeviceReason | null =
+        typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : null;
+      if (!reason) {
+        // Weak gym signal can leave a request hanging with onLine still
+        // true; past the server's own Claude budget, read it on the phone.
+        const abort = new AbortController();
+        const timer = window.setTimeout(() => abort.abort(), PARSE_TIMEOUT_MS);
+        try {
+          const logged: Record<string, CtxSet[]> = {};
+          for (const e of ctx.exercises) if (e.logged.length) logged[e.id] = e.logged;
+          const res = await fetch('/api/client/voice/parse', {
+            method: 'POST',
+            signal: abort.signal,
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              workoutId,
+              transcript,
+              currentExerciseId: currentId,
+              currentSetNumber,
+              defaultUnit,
+              draft: base,
+              logged,
+            }),
+          });
+          if (res.ok) {
+            const j = (await res.json()) as { draft: VoiceDraft; logId?: string };
+            next = j.draft;
+            logId = j.logId ?? null;
+          } else if (res.status === 429) {
+            const j = await res.json().catch(() => ({}));
+            if (req === reqRef.current) {
+              setMessage(j.error ?? 'Lots of voice in a row. Simple mode for now: check the numbers.');
+            }
+            reason = 'limited';
+          } else {
+            reason = 'error';
+          }
+        } catch {
+          // fetch throws on a network failure (or our timeout): read it on the phone.
+          reason = 'offline';
+        } finally {
+          window.clearTimeout(timer);
         }
-      } catch {
-        // Offline or the server is unreachable: read it on the phone.
       }
       if (req !== reqRef.current) return; // a newer turn took over
-      next ??= parseLocally(text, ctx, base);
+      if (!next) {
+        next = parseLocally(transcript, ctx, base);
+        turnsRef.current.offline.push({
+          id: uuid(),
+          transcript,
+          exerciseId: currentId,
+          draft: next,
+          createdAt: new Date().toISOString(),
+        });
+      } else if (logId) {
+        turnsRef.current.ids.push(logId);
+      }
+      setDeviceReason(logId ? null : reason);
       draftRef.current = next;
       setDraft(next);
       setPhase('review');
@@ -199,11 +275,14 @@ export function VoiceLogger({
     setHeard('');
     setTyped('');
     setMessage(null);
+    setDeviceReason(null);
+    setConfirmed(new Map());
+    turnsRef.current = { ids: [], offline: [] };
   }
 
   function confirm() {
-    if (!draft) return;
-    onCommit(draft);
+    if (!draft || unconfirmed > 0) return;
+    onCommit(draft, { ids: [...turnsRef.current.ids], offline: [...turnsRef.current.offline] });
     close();
   }
 
@@ -214,24 +293,54 @@ export function VoiceLogger({
     void parse(t, !!draftRef.current);
   }
 
-  const patchSet = (key: string, patch: Partial<DraftSet>) =>
+  const patchSet = (key: string, patch: Partial<DraftSet>) => {
+    const row = draft?.sets.find((s) => rowKey(s) === key);
+    // Editing a flagged row counts as checking it.
+    if (row) setConfirmed((m) => new Map(m).set(key, rowSignature({ ...row, ...patch })));
     setDraft((d) =>
       d
         ? {
             ...d,
-            sets: d.sets.map((s) => (`${s.exerciseId}:${s.setNumber}` === key ? { ...s, ...patch } : s)),
+            sets: d.sets.map((s) => (rowKey(s) === key ? { ...s, ...patch } : s)),
             // A typed number answers the question about that set.
             questions: d.questions.filter((q) => !(q.exerciseId && `${q.exerciseId}:${q.setNumber}` === key)),
           }
         : d,
     );
+  };
   const removeSet = (key: string) =>
-    setDraft((d) => (d ? { ...d, sets: d.sets.filter((s) => `${s.exerciseId}:${s.setNumber}` !== key) } : d));
+    setDraft((d) => (d ? { ...d, sets: d.sets.filter((s) => rowKey(s) !== key) } : d));
+  const confirmRow = (row: DraftSet) => setConfirmed((m) => new Map(m).set(rowKey(row), rowSignature(row)));
+
+  // Impossible-looking numbers (vs this exercise's history) need a tap first.
+  const historyCtx = useMemo(
+    () => buildContext(exercises, currentId, currentSetNumber, defaultUnit),
+    [exercises, currentId, currentSetNumber, defaultUnit],
+  );
+  const flags = useMemo(() => {
+    const all = draft ? flagDraft(draft.sets, historyCtx.exercises) : new Map<string, PlausibilityFlag>();
+    const open = new Map<string, PlausibilityFlag>();
+    for (const s of draft?.sets ?? []) {
+      const f = all.get(rowKey(s));
+      if (f && confirmed.get(rowKey(s)) !== rowSignature(s)) open.set(rowKey(s), f);
+    }
+    return open;
+  }, [draft, historyCtx, confirmed]);
+  // Only rows that would actually be logged hold the button.
+  const unconfirmed = draft
+    ? draftToSetBodies(draft, kinds).bodies.filter((b) => flags.has(rowKey(b))).length
+    : 0;
 
   const loggable = draft ? countLoggable(draft, kinds) : 0;
   const extras = draft ? draft.skips.length + draft.pains.length : 0;
   const confirmLabel =
-    loggable > 0 ? `Log ${loggable} set${loggable === 1 ? '' : 's'}` : extras > 0 ? 'Save' : 'Log sets';
+    unconfirmed > 0
+      ? `Check ${unconfirmed} set${unconfirmed === 1 ? '' : 's'} first`
+      : loggable > 0
+        ? `Log ${loggable} set${loggable === 1 ? '' : 's'}`
+        : extras > 0
+          ? 'Save'
+          : 'Log sets';
 
   const floating = (
     <>
@@ -281,7 +390,12 @@ export function VoiceLogger({
         style={{ bottom: 'max(0.625rem, env(safe-area-inset-bottom))' }}
       >
         <div className="flex-1 overflow-y-auto px-[22px] pt-6 pb-4">
-          <SheetHeader phase={phase} name={current?.name ?? ''} isFix={isFixTurn} />
+          <SheetHeader
+            phase={phase}
+            name={current?.name ?? ''}
+            isFix={isFixTurn}
+            simpleMode={phase === 'review' ? deviceReason : null}
+          />
 
           {(phase === 'listening' || phase === 'thinking' || heard) && (
             <Transcript
@@ -311,6 +425,8 @@ export function VoiceLogger({
               draft={draft}
               exercises={exercises}
               currentId={currentId}
+              flags={flags}
+              onConfirmRow={confirmRow}
               onPatch={patchSet}
               onRemove={removeSet}
               onRemoveSkip={(id) =>
@@ -371,7 +487,7 @@ export function VoiceLogger({
           <button
             type="button"
             onClick={confirm}
-            disabled={phase !== 'review' || !draft || (loggable === 0 && extras === 0)}
+            disabled={phase !== 'review' || !draft || unconfirmed > 0 || (loggable === 0 && extras === 0)}
             className="btn-glow flex-1"
           >
             {confirmLabel}
@@ -384,7 +500,17 @@ export function VoiceLogger({
 
 // ---------------------------------------------------------------------------
 
-function SheetHeader({ phase, name, isFix }: { phase: Phase; name: string; isFix: boolean }) {
+function SheetHeader({
+  phase,
+  name,
+  isFix,
+  simpleMode,
+}: {
+  phase: Phase;
+  name: string;
+  isFix: boolean;
+  simpleMode: DeviceReason | null;
+}) {
   if (phase === 'listening') {
     return (
       <div className="flex items-center gap-2">
@@ -395,10 +521,15 @@ function SheetHeader({ phase, name, isFix }: { phase: Phase; name: string; isFix
       </div>
     );
   }
+  const title = phase === 'thinking' ? 'One moment' : phase === 'text' ? `Type it · ${name}` : `Here's what I heard`;
+  if (!simpleMode) return <p className="lab">{title}</p>;
   return (
-    <p className="lab">
-      {phase === 'thinking' ? 'One moment' : phase === 'text' ? `Type it · ${name}` : `Here's what I heard`}
-    </p>
+    <div className="flex items-baseline justify-between gap-3">
+      <p className="lab">{title}</p>
+      <span className="lab text-muted" title="Read on your phone. Your sets still sync when signal is back.">
+        {simpleMode === 'offline' ? 'Offline: simple mode' : 'Simple mode'}
+      </span>
+    </div>
   );
 }
 
@@ -430,6 +561,8 @@ function DraftView({
   draft,
   exercises,
   currentId,
+  flags,
+  onConfirmRow,
   onPatch,
   onRemove,
   onRemoveSkip,
@@ -438,6 +571,8 @@ function DraftView({
   draft: VoiceDraft;
   exercises: VoiceExercise[];
   currentId: string;
+  flags: Map<string, PlausibilityFlag>;
+  onConfirmRow: (row: DraftSet) => void;
   onPatch: (key: string, patch: Partial<DraftSet>) => void;
   onRemove: (key: string) => void;
   onRemoveSkip: (exerciseId: string) => void;
@@ -463,6 +598,8 @@ function DraftView({
                 row={s}
                 isCardio={ex.isCardio}
                 replaces={ex.sets.find((x) => x.setNumber === s.setNumber) ?? null}
+                flag={flags.get(rowKey(s)) ?? null}
+                onConfirm={() => onConfirmRow(s)}
                 onPatch={(p) => onPatch(`${s.exerciseId}:${s.setNumber}`, p)}
                 onRemove={() => onRemove(`${s.exerciseId}:${s.setNumber}`)}
               />
@@ -536,18 +673,24 @@ function DraftRow({
   row,
   isCardio,
   replaces,
+  flag,
+  onConfirm,
   onPatch,
   onRemove,
 }: {
   row: DraftSet;
   isCardio: boolean;
   replaces: LoggedSet | null;
+  /** An unconfirmed plausibility flag: amber, needs a tap before logging. */
+  flag: PlausibilityFlag | null;
+  onConfirm: () => void;
   onPatch: (p: Partial<DraftSet>) => void;
   onRemove: () => void;
 }) {
   const problem = rowProblem(row, isCardio);
+  const check = problem ? null : flag;
   return (
-    <div className="py-3">
+    <div className={check ? '-mx-2.5 my-1 rounded-[14px] border border-warn/30 bg-warn/[0.07] px-2.5 py-3' : 'py-3'}>
       <div className="flex items-center gap-3">
         <span className="lab w-11 shrink-0 text-text">Set {row.setNumber}</span>
         <div className="num flex min-w-0 flex-1 items-baseline gap-1 text-[19px]">
@@ -574,6 +717,15 @@ function DraftRow({
         </div>
         {problem ? (
           <span className="chip chip-warn">{problem}</span>
+        ) : check ? (
+          <button
+            type="button"
+            onClick={onConfirm}
+            className="chip chip-warn"
+            aria-label={`${check.reason}. Tap if set ${row.setNumber} is right`}
+          >
+            It&apos;s right
+          </button>
         ) : (
           <span className="check-dot" aria-label="Ready to log">
             <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
@@ -590,6 +742,7 @@ function DraftRow({
           ×
         </button>
       </div>
+      {check && <p className="mt-1 pl-14 text-xs font-semibold text-warn">{check.reason}</p>}
       {(row.note || replaces) && (
         <p className="mt-1 pl-14 text-xs text-muted">
           {replaces && (
