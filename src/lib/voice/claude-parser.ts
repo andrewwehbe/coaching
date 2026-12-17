@@ -6,6 +6,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 
 import { VOICE_MODEL } from './config';
+import { unglueFor } from './numbers';
 import { buildUserMessage, dropEchoedSets, LOG_DRAFT_TOOL, SYSTEM_PROMPT, toolOutputToDraft } from './prompt';
 import type { VoiceContext, VoiceDraft } from './types';
 
@@ -39,7 +40,7 @@ export async function parseWithClaude(
     system: SYSTEM_PROMPT,
     tools: [{ ...LOG_DRAFT_TOOL, strict: true }],
     tool_choice: { type: 'tool', name: LOG_DRAFT_TOOL.name },
-    messages: [{ role: 'user', content: buildUserMessage(ctx, transcript, draft) }],
+    messages: [{ role: 'user', content: buildUserMessage(ctx, unglueFor(transcript), draft) }],
   });
 
   if (response.stop_reason === 'refusal') throw new Error('voice parse refused');

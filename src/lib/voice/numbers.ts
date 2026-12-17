@@ -20,13 +20,24 @@ function isNumWord(w: string): boolean {
 }
 
 /**
+ * Splits a weight that speech recognition glued to "for" and the reps:
+ * "72.5 for 7" often arrives as "72.547" ("for" heard as 4, spaces dropped;
+ * seen in Edge and Chrome on 2026-12-17). Only plate fractions (.25, .5,
+ * .75) followed by 4 and 1-2 more digits are split, so a real decimal such
+ * as "72.54" is left alone.
+ */
+export function unglueFor(input: string): string {
+  return input.replace(/\b(\d{1,3}\.(?:25|75|5))4(\d{1,2})\b/g, '$1 for $2');
+}
+
+/**
  * Converts runs of number words into digits. Separate spoken numbers stay
  * separate: "seven seven six" is three numbers (reps), "seventy two" is one.
  */
 export function normalizeSpokenNumbers(input: string): string {
   // Split hyphenated number words ("seventy-two") and keep punctuation as
   // its own token so "seven, seven" survives.
-  const tokens = input
+  const tokens = unglueFor(input)
     .toLowerCase()
     .replace(/(\d),(\d)/g, '$1.$2') // "72,5" (comma decimal) -> "72.5"
     .replace(/([a-z])-([a-z])/g, '$1 $2')

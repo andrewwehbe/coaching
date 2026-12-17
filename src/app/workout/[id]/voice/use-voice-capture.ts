@@ -36,6 +36,9 @@ interface SpeechRecognitionLike {
 }
 type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
 
+/** Off: a parallel mic stream blanks the recogniser's transcripts. */
+const ENABLE_LEVEL_METER = false;
+
 function speechCtor(): SpeechRecognitionCtor | null {
   if (typeof window === 'undefined') return null;
   const w = window as unknown as {
@@ -195,11 +198,12 @@ export function useVoiceCapture(opts: {
       else if (now - startedAtRef.current > MAX_LISTEN_MS) stop();
     }, 150);
 
-    // Waveform: a separate mic stream into an AnalyserNode. Skipped on iOS,
-    // where a second capture can cut off the recogniser; the waveform then
-    // shows its idle animation instead.
-    const ios = /iP(hone|ad|od)/.test(navigator.userAgent);
-    if (!ios && navigator.mediaDevices?.getUserMedia) {
+    // Waveform: no second mic stream. Opening one next to the recogniser
+    // makes Edge and Chrome on Windows return empty transcripts (tested
+    // 2026-12-17: recognition works alone, returns blank finals with a
+    // parallel getUserMedia, with or without echo cancellation). iOS had the
+    // same problem. The waveform shows its idle animation instead.
+    if (ENABLE_LEVEL_METER && navigator.mediaDevices?.getUserMedia) {
       navigator.mediaDevices
         .getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
         .then((stream) => {

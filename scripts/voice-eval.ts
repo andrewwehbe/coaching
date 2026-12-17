@@ -55,6 +55,8 @@ const CASES: Case[] = [
   { name: 'pounds', said: '160 pounds for 8', sets: [['H', 2, 160, 'lb', 8]] },
   { name: 'kilos and reps words', said: '80 kilos 5 reps', sets: [['H', 2, 80, 'kg', 5]] },
   { name: 'ASR "for" as 4', said: '72.5 4 7', sets: [['H', 2, 72.5, 'kg', 7]] },
+  { name: 'ASR glued "for" (real Edge output)', fresh: true, said: '72.547, then seven, then 6.',
+    sets: [['H', 1, 72.5, 'kg', 7], ['H', 2, 72.5, 'kg', 7], ['H', 3, 72.5, 'kg', 6]] },
   { name: 'reps at weight', said: '8 reps at 70', sets: [['H', 2, 70, 'kg', 8]] },
   { name: 'words, three sets', said: 'seventy five for eight eight and seven',
     sets: [['H', 2, 75, 'kg', 8], ['H', 3, 75, 'kg', 8], ['H', 4, 75, 'kg', 7]] },
