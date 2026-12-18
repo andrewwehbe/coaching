@@ -20,7 +20,7 @@ import {
 
 import { OfflineBanner } from '@/components/offline-banner';
 import { Button, Sheet, TextareaField, toast } from '@/components/ui';
-import { enqueueAndSend, flushQueue, pendingCount } from '@/lib/offline-queue';
+import { enqueueAndSend, flushQueue, nextHoldExpiry, pendingCount } from '@/lib/offline-queue';
 import { useWorkoutHome } from './home-context';
 
 export type LoggedSet = {
@@ -68,16 +68,21 @@ export type ModalState =
   | { kind: 'pain'; exerciseId: string; name: string }
   | { kind: 'end' };
 
-/** Next incomplete exercise after fromIdx, wrapping; fromIdx if none left. */
+/**
+ * Next incomplete exercise after fromIdx, wrapping; fromIdx if none left.
+ * `isOpen` defaults to "no status yet"; the set-at-a-time logger passes a
+ * count-based check instead (see lib/workout-flow.ts).
+ */
 export function advanceFrom<T extends { logStatus: LogStatus }>(
   updated: T[],
   fromIdx: number,
+  isOpen: (e: T) => boolean = (e) => e.logStatus == null,
 ): number {
   for (let i = fromIdx + 1; i < updated.length; i++) {
-    if (updated[i].logStatus == null) return i;
+    if (isOpen(updated[i])) return i;
   }
   for (let i = 0; i < fromIdx; i++) {
-    if (updated[i].logStatus == null) return i;
+    if (isOpen(updated[i])) return i;
   }
   return fromIdx;
 }
@@ -128,7 +133,15 @@ export function useOfflineSync(): { online: boolean; pending: number } {
       await refresh();
     }
     refresh();
-    flush();
+    // Writes left in an undo window by a closed or reloaded page go out
+    // once their window ends.
+    let holdTimer: number | null = null;
+    void flush().then(async () => {
+      const at = await nextHoldExpiry();
+      if (at != null && !cancelled) {
+        holdTimer = window.setTimeout(() => void flush(), Math.max(0, at - Date.now()) + 250);
+      }
+    });
     const onOnline = () => {
       setOnline(true);
       void flush();
@@ -144,6 +157,7 @@ export function useOfflineSync(): { online: boolean; pending: number } {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       window.clearInterval(interval);
+      if (holdTimer != null) window.clearTimeout(holdTimer);
     };
   }, [router]);
 
@@ -162,6 +176,7 @@ export function useWorkoutLifecycle<T extends ExerciseCore>({
   setState,
   setCurrentIdx,
   onAdvanced,
+  isOpen,
 }: {
   workoutId: string;
   completed: boolean;
@@ -171,6 +186,8 @@ export function useWorkoutLifecycle<T extends ExerciseCore>({
   setCurrentIdx: Dispatch<SetStateAction<number>>;
   /** Called after skip / stop-for-pain advances (e.g. to reset the form). */
   onAdvanced?: () => void;
+  /** Which exercises still have work left (default: no status yet). */
+  isOpen?: (e: T) => boolean;
 }) {
   const router = useRouter();
   const home = useWorkoutHome();
@@ -193,7 +210,7 @@ export function useWorkoutLifecycle<T extends ExerciseCore>({
         const next = prev.map((e) =>
           e.id === modal.exerciseId ? { ...e, logStatus: 'skipped' as const } : e,
         );
-        setCurrentIdx((idx) => advanceFrom(next, idx));
+        setCurrentIdx((idx) => advanceFrom(next, idx, isOpen));
         return next;
       });
       setModal({ kind: 'none' });
@@ -229,7 +246,7 @@ export function useWorkoutLifecycle<T extends ExerciseCore>({
               : { ...e, logStatus: 'pain' as const }
             : e,
         );
-        if (!proceed) setCurrentIdx((idx) => advanceFrom(next, idx));
+        if (!proceed) setCurrentIdx((idx) => advanceFrom(next, idx, isOpen));
         return next;
       });
       setModal({ kind: 'none' });
@@ -443,12 +460,15 @@ export function DeloadCard({ className = 'mt-4' }: { className?: string }) {
   );
 }
 
-export function ExerciseHeading({ ex }: { ex: ExerciseCore }) {
+export function ExerciseHeading({ ex, done }: { ex: ExerciseCore; done?: boolean }) {
+  // `done` lets the set logger count sets: the server marks an exercise
+  // 'completed' on its first set, which is not "done" at set 2 of 3.
+  const isDone = done ?? ex.logStatus === 'completed';
   return (
     <>
       <p className="lab mb-2">
         Exercise {ex.position}
-        {ex.logStatus === 'completed' && (
+        {isDone && ex.logStatus !== 'skipped' && ex.logStatus !== 'pain' && (
           <span className="ml-2 text-primary-hi normal-case tracking-normal">· done</span>
         )}
         {ex.logStatus === 'skipped' && (

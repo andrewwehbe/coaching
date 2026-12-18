@@ -81,7 +81,7 @@ export default async function WorkoutPage(props: { params: Params }) {
       .order('position'),
     supa
       .from('exercise_logs')
-      .select('id, exercise_id, status, sets(set_number, weight, unit, reps, rir, cardio_minutes, video_url, notes)')
+      .select('id, exercise_id, status, pain_reason, sets(set_number, weight, unit, reps, rir, cardio_minutes, video_url, notes)')
       .eq('workout_id', workout.id),
   ]);
 
@@ -206,6 +206,8 @@ export default async function WorkoutPage(props: { params: Params }) {
       cardioType: ex.cardio_type,
       cue: buildCue(cueBest, rx),
       logStatus: log?.status ?? null,
+      // Pain reported with "continue": keep the "go carefully" hint after a reload.
+      painReportedAndContinuing: !!log?.pain_reason && log.status !== 'pain',
       sets: ((log?.sets as LoggedSetRow[] | undefined) ?? []).map((s) => ({
         setNumber: s.set_number,
         weight: s.weight,

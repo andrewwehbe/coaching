@@ -72,10 +72,12 @@ function priorRow(s: LoggedSet): RowDraft {
 }
 
 function buildInitialRows(ex: ExerciseStateAll): RowDraft[] {
+  // Highest set NUMBER, not the count: a set 3 logged without sets 1-2
+  // (voice "set 3") must still get its own row and never be overwritten.
   const target = Math.max(
     ex.prescribedSets ?? 0,
-    ex.sets.length,
-    ex.priorSets.length,
+    ...ex.sets.map((s) => s.setNumber),
+    ...ex.priorSets.map((s) => s.setNumber),
     1,
   );
   const out: RowDraft[] = [];

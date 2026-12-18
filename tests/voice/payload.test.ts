@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   applyBodiesToState,
+  revertVoiceBodies,
   countLoggable,
   draftToSetBodies,
   rowProblem,
@@ -133,5 +134,102 @@ describe('applyBodiesToState', () => {
   it('marks skipped exercises', () => {
     const next = applyBodiesToState(state, [], [CALVES]);
     expect(next[2].logStatus).toBe('skipped');
+  });
+});
+
+// Item 1: a voice correction of a done set must not wipe what voice cannot say.
+describe('draftToSetBodies: correcting a done set keeps its video, RIR and note', () => {
+  const done = {
+    setNumber: 1,
+    weight: 72.5,
+    unit: 'kg' as const,
+    reps: 7,
+    rir: 2,
+    cardioMinutes: null,
+    videoUrl: 'client-1/workout-1/clip.mp4',
+    notes: 'grip slipped',
+  };
+  const withDone = kinds.map((k) => (k.id === HACK ? { ...k, sets: [done] } : k));
+
+  it('carries the existing video, RIR and note into the body', () => {
+    const { bodies } = draftToSetBodies(draft([row({ setNumber: 1, weight: 75, reps: 6 })]), withDone);
+    expect(bodies).toEqual([
+      {
+        exerciseId: HACK,
+        setNumber: 1,
+        weight: 75,
+        unit: 'kg',
+        reps: 6,
+        rir: 2,
+        notes: 'grip slipped',
+        videoPath: 'client-1/workout-1/clip.mp4',
+      },
+    ]);
+  });
+
+  it('a note said in the correction replaces the old one', () => {
+    const { bodies } = draftToSetBodies(draft([row({ setNumber: 1, note: 'felt easy' })]), withDone);
+    expect(bodies[0].notes).toBe('felt easy');
+    expect(bodies[0].videoPath).toBe('client-1/workout-1/clip.mp4');
+  });
+
+  it('a new set has no video and no RIR', () => {
+    const { bodies } = draftToSetBodies(draft([row({ setNumber: 2 })]), withDone);
+    expect(bodies[0]).toEqual({ exerciseId: HACK, setNumber: 2, weight: 72.5, unit: 'kg', reps: 7, rir: null });
+  });
+
+  it('the optimistic screen state keeps the video too', () => {
+    const state = [{ id: HACK, prescribedSets: 3, logStatus: null, sets: [done] }];
+    const { bodies } = draftToSetBodies(draft([row({ setNumber: 1, weight: 75 })]), withDone);
+    expect(applyBodiesToState(state, bodies)[0].sets[0]).toMatchObject({
+      weight: 75,
+      rir: 2,
+      videoUrl: 'client-1/workout-1/clip.mp4',
+      notes: 'grip slipped',
+    });
+  });
+});
+
+// Item 11: undo takes back only what the voice log did.
+describe('revertVoiceBodies', () => {
+  const s = (setNumber: number, weight: number, reps = 7) => ({
+    setNumber, weight, unit: 'kg' as const, reps, rir: null, cardioMinutes: null, videoUrl: null, notes: null,
+  });
+  const before = [
+    { id: HACK, prescribedSets: 3, logStatus: 'completed' as const, sets: [s(1, 72.5)] },
+    { id: CURL, prescribedSets: 2, logStatus: null, sets: [], painReportedAndContinuing: false },
+    { id: CALVES, prescribedSets: 3, logStatus: null, sets: [] },
+  ];
+
+  it('removes the voice sets but keeps a set logged by hand during the window', () => {
+    const voice = [{ exerciseId: HACK, setNumber: 2, weight: 75, unit: 'kg' as const, reps: 6 }];
+    const afterVoice = applyBodiesToState(before, voice);
+    // The client logs set 3 by hand inside the 4 s window.
+    const withManual = afterVoice.map((e) =>
+      e.id === HACK ? { ...e, sets: [...e.sets, s(3, 75, 5)], logStatus: 'completed' as const } : e,
+    );
+    const undone = revertVoiceBodies(withManual, before, voice);
+    expect(undone[0].sets.map((x) => x.setNumber)).toEqual([1, 3]);
+    expect(undone[1]).toBe(withManual[1]);
+  });
+
+  it('a corrected done set gets its old numbers back', () => {
+    const voice = [{ exerciseId: HACK, setNumber: 1, weight: 80, unit: 'kg' as const, reps: 5 }];
+    const undone = revertVoiceBodies(applyBodiesToState(before, voice), before, voice);
+    expect(undone[0].sets).toEqual([s(1, 72.5)]);
+  });
+
+  it('reopens an exercise the voice sets completed, restores a skip and a pain flag', () => {
+    const voice = [
+      { exerciseId: CURL, setNumber: 1, weight: 120, unit: 'lb' as const, reps: 8 },
+      { exerciseId: CURL, setNumber: 2, weight: 120, unit: 'lb' as const, reps: 7 },
+    ];
+    const afterVoice = applyBodiesToState(before, voice, [CALVES]).map((e) =>
+      e.id === CURL ? { ...e, painReportedAndContinuing: true } : e,
+    );
+    expect(afterVoice[1].logStatus).toBe('completed');
+    const undone = revertVoiceBodies(afterVoice, before, voice, [CALVES], [CURL]);
+    expect(undone[1]).toMatchObject({ sets: [], logStatus: null, painReportedAndContinuing: false });
+    expect(undone[2].logStatus).toBeNull();
   });
 });

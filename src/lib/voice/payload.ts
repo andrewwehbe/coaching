@@ -15,10 +15,21 @@ export type SetBody = {
   reps?: number | null;
   rir?: number | null;
   cardioMinutes?: number | null;
+  /** Bucket-relative storage path of the set's video (the route's videoPath). */
+  videoPath?: string;
   notes?: string;
 };
 
-export type ExerciseKind = { id: string; isCardio: boolean };
+/**
+ * What the payload needs to know about each exercise. `sets` (already
+ * logged) lets a voice correction of a done set keep what voice cannot
+ * say: its video, RIR and note (the set route overwrites all three).
+ */
+export type ExerciseKind = {
+  id: string;
+  isCardio: boolean;
+  sets?: ReadonlyArray<Pick<StateSet, 'setNumber' | 'rir' | 'videoUrl' | 'notes'>>;
+};
 
 // Bounds mirror the set route's zod schema (and the DB checks behind it).
 const WEIGHT_MIN = -500;
@@ -49,6 +60,7 @@ export function draftToSetBodies(
   exercises: ExerciseKind[],
 ): { bodies: SetBody[]; incomplete: DraftSet[] } {
   const kind = new Map(exercises.map((e) => [e.id, e.isCardio]));
+  const logged = new Map(exercises.map((e) => [e.id, e.sets ?? []]));
   const bodies: SetBody[] = [];
   const incomplete: DraftSet[] = [];
   const skipped = new Set(draft.skips.map((s) => s.exerciseId));
@@ -58,6 +70,9 @@ export function draftToSetBodies(
       incomplete.push(row);
       continue;
     }
+    // A done set being corrected: the set route replaces the whole row, so
+    // carry over what this correction did not change.
+    const existing = logged.get(row.exerciseId)?.find((s) => s.setNumber === row.setNumber) ?? null;
     const body: SetBody = { exerciseId: row.exerciseId, setNumber: row.setNumber };
     if (isCardio) {
       body.cardioMinutes = row.minutes;
@@ -65,10 +80,11 @@ export function draftToSetBodies(
       body.weight = row.weight;
       body.unit = row.unit;
       body.reps = row.reps;
-      body.rir = null;
+      body.rir = existing?.rir ?? null;
     }
-    const note = row.note?.trim();
+    const note = row.note?.trim() || existing?.notes?.trim();
     if (note) body.notes = note.slice(0, 2000);
+    if (existing?.videoUrl) body.videoPath = existing.videoUrl;
     bodies.push(body);
   }
   // Within an exercise, lower set numbers first so set 1 lands before set 2
@@ -108,7 +124,7 @@ export function bodyToStateSet(body: SetBody): StateSet {
     reps: body.reps ?? null,
     rir: body.rir ?? null,
     cardioMinutes: body.cardioMinutes ?? null,
-    videoUrl: null,
+    videoUrl: body.videoPath ?? null,
     notes: body.notes ?? null,
   };
 }
@@ -144,6 +160,61 @@ export function applyBodiesToState<T extends StateExercise>(
       sets,
       logStatus: done ? ('completed' as const) : e.logStatus,
     };
+  });
+}
+
+/**
+ * Undo of a voice log: takes back ONLY what the voice log did, so anything
+ * logged by hand during the undo window stays. Each voice set is removed
+ * (or, if it corrected a done set, that set's old values come back); a
+ * voice skip and a voice pain flag are restored to before; an exercise the
+ * voice sets finished goes back to open unless it is still complete.
+ */
+export function revertVoiceBodies<T extends StateExercise & { painReportedAndContinuing?: boolean }>(
+  state: T[],
+  before: T[],
+  bodies: SetBody[],
+  skippedIds: string[] = [],
+  painIds: string[] = [],
+): T[] {
+  const prevById = new Map(before.map((e) => [e.id, e]));
+  const skipped = new Set(skippedIds);
+  const pained = new Set(painIds);
+  const byEx = new Map<string, SetBody[]>();
+  for (const b of bodies) byEx.set(b.exerciseId, [...(byEx.get(b.exerciseId) ?? []), b]);
+  return state.map((e) => {
+    const prev = prevById.get(e.id);
+    const mine = byEx.get(e.id);
+    if (!prev || (!mine && !skipped.has(e.id) && !pained.has(e.id))) return e;
+    let sets = e.sets;
+    if (mine) {
+      sets = e.sets.slice();
+      for (const b of mine) {
+        const old = prev.sets.find((s) => s.setNumber === b.setNumber);
+        const i = sets.findIndex((s) => s.setNumber === b.setNumber);
+        if (old) {
+          if (i >= 0) sets[i] = old;
+          else sets.push(old);
+        } else if (i >= 0) {
+          sets.splice(i, 1);
+        }
+      }
+      sets.sort((a, b) => a.setNumber - b.setNumber);
+    }
+    let logStatus = e.logStatus;
+    if (skipped.has(e.id)) {
+      logStatus = prev.logStatus;
+    } else if (
+      mine &&
+      e.logStatus === 'completed' &&
+      prev.logStatus !== 'completed' &&
+      !(e.prescribedSets != null && sets.length >= e.prescribedSets)
+    ) {
+      logStatus = prev.logStatus;
+    }
+    const out = { ...e, sets, logStatus };
+    if (pained.has(e.id)) out.painReportedAndContinuing = prev.painReportedAndContinuing;
+    return out;
   });
 }
 

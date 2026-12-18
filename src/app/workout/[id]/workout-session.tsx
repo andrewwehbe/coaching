@@ -6,16 +6,22 @@ import type { Cue } from '@/lib/cue';
 import { SelfNoteCard } from './self-note-card';
 import { RestTimer } from '@/components/rest-timer';
 import { Button, TextareaField, toast } from '@/components/ui';
-import { enqueueAndSend } from '@/lib/offline-queue';
+import { cancelHeld, enqueueAndSend, enqueueHeld, sendHeld, type HeldWrite } from '@/lib/offline-queue';
 import { MAX_VIDEO_BYTES } from '@/lib/config';
 import { toggleWeightSign } from '@/lib/weight';
 import { UNDO_WINDOW_MS, voiceLoggingEnabled } from '@/lib/voice/config';
-import { applyBodiesToState, draftToSetBodies, type SetBody } from '@/lib/voice/payload';
+import { applyBodiesToState, draftToSetBodies, revertVoiceBodies, type SetBody } from '@/lib/voice/payload';
+import {
+  isExerciseFinished,
+  nextOpenIdx,
+  nextSetNumber,
+  routeAfterLog,
+  supersetPartnerIdx,
+} from '@/lib/workout-flow';
 import type { DraftPain, DraftSkip, VoiceDraft } from '@/lib/voice/types';
 import { PrOverlay } from './pr-overlay';
 import { VoiceLogger, type VoiceRecord } from './voice/voice-logger';
 import {
-  advanceFrom,
   CoachNoteCard,
   DeloadCard,
   DoneScreen,
@@ -32,6 +38,7 @@ import {
   type LoggedSet,
   type ModalState,
   type ExerciseCore,
+  num,
 } from './shared';
 
 export type { LoggedSet };
@@ -40,6 +47,8 @@ export type ExerciseState = ExerciseCore & {
   cue: Cue;
   /** Last session's sets (same day, last completed workout). */
   priorSets: LoggedSet[];
+  /** Closed by the client this session ("Done with this exercise"). */
+  closed?: boolean;
 };
 
 /**
@@ -71,23 +80,6 @@ function emptyDraft(unit: 'kg' | 'lb'): Draft {
     videoError: null,
     editingSetNumber: null,
   };
-}
-
-/**
- * The other half of a superset, if this exercise is in one.
- *
- * Groups are only ever adjacent pairs — the editor enforces it and the save
- * route re-validates it — so the partner is either the row above or below.
- * Anything else is treated as solo rather than guessed at.
- */
-function supersetPartnerIdx(list: ExerciseState[], idx: number): number | null {
-  const me = list[idx];
-  if (!me || me.supersetGroup == null) return null;
-  for (const j of [idx - 1, idx + 1]) {
-    const other = list[j];
-    if (other && other.supersetGroup === me.supersetGroup) return j;
-  }
-  return null;
 }
 
 /**
@@ -170,6 +162,11 @@ export function WorkoutSession({
   exercises: ExerciseState[];
 }) {
   const bestMode = logMode === 'best';
+  // "Done" is counted (logged sets vs planned sets), never read from the
+  // server status alone: the set route marks an exercise 'completed' on its
+  // FIRST set. See lib/workout-flow.ts.
+  const finished = (e: ExerciseState) => isExerciseFinished(e, bestMode);
+  const isOpen = (e: ExerciseState) => !finished(e);
 
   const [state, setState] = useState(exercises);
   const [resting, setResting] = useState(false);
@@ -178,30 +175,21 @@ export function WorkoutSession({
   const { online, pending } = useOfflineSync();
 
   // Track the visible exercise as state so the client can jump around with
-  // Prev/Next. Starts at the first incomplete one. After they log a final
-  // set / skip / pain / "done", we auto-advance via advanceFrom().
+  // Prev/Next. Starts at the first unfinished one (a refresh mid-exercise
+  // lands back on it). After they log a final set / skip / pain / "done",
+  // we auto-advance to the next unfinished one.
   const [currentIdx, setCurrentIdx] = useState(() => {
-    // The set route flips status to 'completed' on the very first set, so on
-    // a refresh mid-exercise the server-side status alone isn't enough to
-    // tell "done" from "still has sets left". Treat a 'completed' strength
-    // exercise with sets.length < prescribedSets as still active.
-    const i = exercises.findIndex((e) => {
-      if (e.logStatus == null) return true;
-      if (
-        e.logStatus === 'completed' &&
-        !e.isCardio &&
-        e.prescribedSets != null &&
-        e.sets.length < e.prescribedSets
-      ) {
-        return true;
-      }
-      return false;
-    });
+    const i = exercises.findIndex((e) => !isExerciseFinished(e, bestMode));
     return i >= 0 ? i : 0;
   });
   const current = state[currentIdx] ?? null;
-  const completedCount = state.filter((e) => e.logStatus != null).length;
+  const completedCount = state.filter(finished).length;
   const allDone = state.length > 0 && completedCount === state.length;
+  // Read by timers that outlive a render (the voice undo window).
+  const currentIdxRef = useRef(currentIdx);
+  useEffect(() => {
+    currentIdxRef.current = currentIdx;
+  }, [currentIdx]);
 
   const {
     submitting,
@@ -217,22 +205,28 @@ export function WorkoutSession({
     setModal,
     setState,
     setCurrentIdx,
+    isOpen,
   });
 
   // ---- Per-exercise drafts ----
-  // The unit choice sticks across exercises (lb clients set it once).
+  // The unit choice sticks across exercises (lb clients set it once), but an
+  // exercise with history starts in the unit it was logged in, so the
+  // suggested numbers and the lit unit always agree.
   const lastUnitRef = useRef<'kg' | 'lb'>('kg');
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const startUnit = (exerciseId: string): 'kg' | 'lb' =>
+    historyUnit(state.find((e) => e.id === exerciseId) ?? null) ?? lastUnitRef.current;
   const draft: Draft = current
-    ? drafts[current.id] ?? emptyDraft(lastUnitRef.current)
+    ? drafts[current.id] ?? emptyDraft(startUnit(current.id))
     : emptyDraft('kg');
 
   function patchDraft(exerciseId: string, patch: Partial<Draft>) {
     if (patch.unit) lastUnitRef.current = patch.unit;
+    const base = emptyDraft(startUnit(exerciseId));
     setDrafts((prev) => ({
       ...prev,
       [exerciseId]: {
-        ...(prev[exerciseId] ?? emptyDraft(lastUnitRef.current)),
+        ...(prev[exerciseId] ?? base),
         ...patch,
       },
     }));
@@ -272,15 +266,40 @@ export function WorkoutSession({
 
   // In best mode the form always represents "the best set" — set_number is
   // pinned to 1 so a re-submit upserts the same row, and submitting always
-  // counts as the final set so the exercise advances.
+  // counts as the final set so the exercise advances. Otherwise the next set
+  // is the highest logged set number + 1 (never sets.length + 1: a voice
+  // "set 3" with no sets 1-2 would then be overwritten by the next set).
   const setNumber = bestMode
     ? 1
-    : draft.editingSetNumber ?? (current?.sets.length ?? 0) + 1;
+    : draft.editingSetNumber ?? nextSetNumber(current?.sets ?? []);
+  // Counted like everywhere else: this set brings the logged count to plan.
   const isLastPrescribed = bestMode
     ? true
     : !draft.editingSetNumber &&
       current?.prescribedSets != null &&
-      setNumber >= current.prescribedSets;
+      current.sets.length + 1 >= current.prescribedSets;
+
+  // Faint suggestions in the empty fields, and what an empty-field "Log"
+  // tap logs (the button spells the numbers out first).
+  const suggestion = current && !current.isCardio ? suggestFor(current, setNumber, draft.unit) : null;
+
+  /** The numbers a Log tap would save now: typed, else the suggestion. */
+  function formNumbers(): { weight: number | null; reps: number | null; fromSuggestion: boolean } {
+    if (draft.editingSetNumber != null || !suggestion) {
+      const w = num(draft.weight);
+      const r = num(draft.reps);
+      return { weight: w, reps: r != null ? Math.round(r) : null, fromSuggestion: false };
+    }
+    const typedW = draft.weight.trim() !== '';
+    const typedR = draft.reps.trim() !== '';
+    const w = typedW ? num(draft.weight) : suggestion.weight;
+    const r = typedR ? num(draft.reps) : suggestion.reps;
+    return {
+      weight: w,
+      reps: r != null ? Math.round(r) : null,
+      fromSuggestion: !typedW || !typedR,
+    };
+  }
 
   /**
    * Optimistic: the set list, rest timer, and advance all react instantly;
@@ -293,17 +312,22 @@ export function WorkoutSession({
     if (!current) return;
     const now = Date.now();
     if (now - lastSubmitAtRef.current < 400) return;
-    lastSubmitAtRef.current = now;
 
     const useLast = opts?.useLast === true;
     const lastSet = useLast && current.sets.length > 0
-      ? current.sets[current.sets.length - 1]
+      ? [...current.sets].sort((a, b) => a.setNumber - b.setNumber)[current.sets.length - 1]
       : null;
     if (useLast && (!lastSet || lastSet.weight == null || lastSet.reps == null)) return;
+    const typed = useLast || current.isCardio ? null : formNumbers();
+    if (typed && (typed.weight == null || typed.reps == null)) return;
+    if (current.isCardio && num(draft.cardioMin) == null) return;
+    lastSubmitAtRef.current = now;
+    manualSeqRef.current++;
+
     // "Same as previous" always appends a new set, never edits.
-    const effectiveSetNumber = useLast ? current.sets.length + 1 : setNumber;
+    const effectiveSetNumber = useLast ? nextSetNumber(current.sets) : setNumber;
     const effectiveIsLast = useLast
-      ? current.prescribedSets != null && effectiveSetNumber >= current.prescribedSets
+      ? current.prescribedSets != null && current.sets.length + 1 >= current.prescribedSets
       : isLastPrescribed;
 
     const body: Record<string, unknown> = {
@@ -317,12 +341,12 @@ export function WorkoutSession({
       body.unit = lastSet.unit ?? draft.unit;
       body.reps = lastSet.reps;
       body.rir = null;
-    } else {
-      // Normalize comma decimal separator (Arabic/European keyboards) to dot
-      // so Number() doesn't return NaN.
-      body.weight = draft.weight ? Number(draft.weight.replace(',', '.')) : null;
+    } else if (typed) {
+      // num() normalizes a comma decimal separator (Arabic/European
+      // keyboards) so "72,5" is not NaN.
+      body.weight = typed.weight;
       body.unit = draft.unit;
-      body.reps = draft.reps ? Number(draft.reps) : null;
+      body.reps = typed.reps;
       body.rir = draft.rir ? Number(draft.rir) : null;
     }
     if (!useLast && draft.notes) body.notes = draft.notes;
@@ -335,82 +359,41 @@ export function WorkoutSession({
     const draftSnapshot = draft;
     const wasEditing = !useLast && draft.editingSetNumber != null;
 
-    // ---- Superset routing ----
-    // A superset is strict alternation: A, B, rest, A, B, rest. After a set
-    // the next thing is the OTHER lift if it still owes a set this round;
-    // otherwise the round is closed, rest starts, and the next round opens
-    // on the first half that still has sets left (A before B). When one
-    // half runs out of sets the other simply carries on alone.
-    const partnerIdx = supersetPartnerIdx(state, prevIdx);
-    const partner = partnerIdx != null ? state[partnerIdx] : null;
-    const myCountAfter = current.sets.some((s) => s.setNumber === effectiveSetNumber)
-      ? current.sets.length
-      : current.sets.length + 1;
-    const partnerDone =
-      partner == null ||
-      partner.logStatus != null ||
-      (partner.prescribedSets != null && partner.sets.length >= partner.prescribedSets);
-    const goToPartner =
-      !wasEditing &&
-      partner != null &&
-      !partnerDone &&
-      partner.sets.length < myCountAfter;
-    // Round closed inside a superset: who opens the next round?
-    let nextRoundIdx: number | null = null;
-    if (!wasEditing && partner != null && partnerIdx != null && !goToPartner) {
-      const lo = Math.min(prevIdx, partnerIdx);
-      const hi = Math.max(prevIdx, partnerIdx);
-      const doneAt = (i: number) => (i === prevIdx ? effectiveIsLast : partnerDone);
-      nextRoundIdx = !doneAt(lo) ? lo : !doneAt(hi) ? hi : null;
-    }
-
     // ---- Optimistic apply ----
-    setState((prev) => {
-      const next = prev.map((e) => {
-        if (e.id !== current.id) return e;
-        const newSet: LoggedSet = {
-          setNumber: effectiveSetNumber,
-          weight: body.weight as number | null,
-          unit: (body.unit as 'kg' | 'lb' | undefined) ?? null,
-          reps: body.reps as number | null,
-          rir: body.rir as number | null,
-          cardioMinutes: body.cardioMinutes as number | null,
-          videoUrl: (body.videoPath as string | null) ?? null,
-          notes: (body.notes as string | null) ?? null,
-        };
-        const exists = e.sets.some((s) => s.setNumber === effectiveSetNumber);
-        const sets = exists
-          ? e.sets.map((s) => (s.setNumber === effectiveSetNumber ? newSet : s))
-          : [...e.sets, newSet];
-        return {
-          ...e,
-          sets,
-          logStatus: (effectiveIsLast
-            ? 'completed'
-            : e.logStatus) as ExerciseState['logStatus'],
-        };
-      });
-      if (goToPartner && partnerIdx != null) {
-        // Finish the round before resting or moving on, even if this was the
-        // last set of this half — the partner still owes a set.
-        setCurrentIdx(partnerIdx);
-      } else if (nextRoundIdx != null) {
-        // Next round of the superset opens on A if A still has sets.
-        setCurrentIdx(nextRoundIdx);
-      } else if (effectiveIsLast) {
-        setCurrentIdx((idx) => advanceFrom(next, idx));
-      }
-      return next;
+    const newSet: LoggedSet = {
+      setNumber: effectiveSetNumber,
+      weight: (body.weight as number | null | undefined) ?? null,
+      unit: (body.unit as 'kg' | 'lb' | undefined) ?? null,
+      reps: (body.reps as number | null | undefined) ?? null,
+      rir: (body.rir as number | null | undefined) ?? null,
+      cardioMinutes: (body.cardioMinutes as number | null | undefined) ?? null,
+      videoUrl: (body.videoPath as string | null) ?? null,
+      notes: (body.notes as string | null) ?? null,
+    };
+    const next = state.map((e) => {
+      if (e.id !== current.id) return e;
+      const exists = e.sets.some((s) => s.setNumber === effectiveSetNumber);
+      const sets = exists
+        ? e.sets.map((s) => (s.setNumber === effectiveSetNumber ? newSet : s))
+        : [...e.sets, newSet];
+      return {
+        ...e,
+        sets,
+        logStatus: (effectiveIsLast ? 'completed' : e.logStatus) as ExerciseState['logStatus'],
+      };
     });
+    setState((prev) => prev.map((e) => (e.id === current.id ? next[prevIdx] : e)));
     clearDraft(current.id);
-    // Rest starts immediately — an edit, a final set, or a hand-off to the
-    // other half of a superset doesn't need one. Inside a superset, rest
-    // only when the round closed and another round is still owed.
-    setResting(
-      !wasEditing &&
-        !goToPartner &&
-        (partner != null ? nextRoundIdx != null : !effectiveIsLast),
-    );
+    // An edit stays put with no rest. A new set follows the shared route:
+    // superset hand-off (no rest), rest between rounds or sets, or the next
+    // exercise once this one is done (no rest before a new exercise).
+    if (wasEditing) {
+      setResting(false);
+    } else {
+      const route = routeAfterLog(next, prevIdx, effectiveIsLast, finished);
+      setCurrentIdx(route.idx);
+      setResting(route.rest);
+    }
 
     // ---- Background settle ----
     void (async () => {
@@ -455,25 +438,29 @@ export function WorkoutSession({
   function moveToNextExercise() {
     if (!current) return;
     // Manual "I'm done with this exercise" — same effect as auto-advance.
+    // `closed` keeps it done although fewer sets than planned are logged.
     setState((prev) => {
       const next = prev.map((e) =>
-        e.id === current.id ? { ...e, logStatus: 'completed' as const } : e
+        e.id === current.id ? { ...e, logStatus: 'completed' as const, closed: true } : e
       );
-      setCurrentIdx((idx) => advanceFrom(next, idx));
+      setCurrentIdx((idx) => nextOpenIdx(next, idx, finished));
       return next;
     });
     clearDraft(current.id);
   }
 
   // ---- Voice logging ----
-  // A confirmed voice draft is applied optimistically like a manual save,
-  // then held for UNDO_WINDOW_MS before the writes go out, so "Undo" is a
-  // true undo (there is no delete-set endpoint). Leaving the page sends
-  // immediately so nothing is lost.
+  // A confirmed voice draft is applied optimistically like a manual save.
+  // Its writes are persisted to the offline queue (IndexedDB) right away but
+  // HELD for UNDO_WINDOW_MS, so "Undo" is a true undo (there is no
+  // delete-set endpoint) and closing the app inside the window loses
+  // nothing: the next open sends them. Leaving the page sends at once.
   const voiceOn = voiceLoggingEnabled() && !bestMode;
   const [undoLabel, setUndoLabel] = useState<string | null>(null);
   const pendingVoiceRef = useRef<{ send: () => void; revert: () => void } | null>(null);
   const inflightVoiceRef = useRef<Promise<void> | null>(null);
+  /** Bumped by every manual set, so a voice undo window knows one happened. */
+  const manualSeqRef = useRef(0);
 
   /** Finishing must not race queued voice sets: send them, then finish. */
   async function finishWorkout() {
@@ -496,97 +483,138 @@ export function WorkoutSession({
     };
   }, []);
 
+  type VoiceWrites = { sets: HeldWrite[]; skips: HeldWrite[]; pains: HeldWrite[]; logged: HeldWrite };
+
+  /**
+   * Sends a voice log's held writes in order. A set that fails for good
+   * (4xx) is rolled back on screen, but the rest still goes out: skips and
+   * pain reports are never dropped because a set failed, and the toast
+   * names exactly what did not save.
+   */
   async function sendVoice(
+    writes: VoiceWrites,
     bodies: SetBody[],
     skips: DraftSkip[],
     pains: DraftPain[],
     prevState: ExerciseState[],
-    touched: Set<string>,
     record: VoiceRecord,
   ) {
-    // On a hard failure keep what already saved and roll back the rest.
-    const rollbackFrom = (i: number, message: string) => {
-      setState((prev) =>
-        applyBodiesToState(
-          prev.map((e) => (touched.has(e.id) ? prevState.find((p) => p.id === e.id) ?? e : e)),
-          bodies.slice(0, i),
-        ),
-      );
-      setResting(false);
-      toast(message, 'danger');
-    };
-    let i = 0;
-    try {
-      let pr: string | null = null;
-      for (; i < bodies.length; i++) {
-        const res = await enqueueAndSend(`/api/client/workout/${workoutId}/set`, bodies[i]);
-        if (!res.ok && res.status !== 202) {
-          const err = await res.json().catch(() => ({}));
-          rollbackFrom(i, `${err.error ?? "Couldn't save a set"}. Sets from set ${bodies[i].setNumber} on were not logged.`);
-          return;
-        }
-        if (res.status !== 202) {
+    const nameOf = (id: string) => prevState.find((e) => e.id === id)?.name ?? 'an exercise';
+    const failedSets: Array<{ body: SetBody; error: string | null }> = [];
+    const failedOther: string[] = [];
+    const ok = (res: Response) => res.ok || res.status === 202;
+    const errorOf = async (res: Response) =>
+      ((await res.json().catch(() => ({}))) as { error?: string }).error ?? null;
+
+    let pr: string | null = null;
+    for (let i = 0; i < bodies.length; i++) {
+      try {
+        const res = await sendHeld(writes.sets[i]);
+        if (!ok(res)) {
+          failedSets.push({ body: bodies[i], error: await errorOf(res) });
+        } else if (res.status !== 202) {
           const data = await res.json().catch(() => null);
           if (data?.pr?.message) pr = data.pr.message;
         }
+      } catch {
+        failedSets.push({ body: bodies[i], error: null });
       }
-      if (pr) setPrMessage(pr);
-      for (const s of skips) {
-        const res = await enqueueAndSend(`/api/client/workout/${workoutId}/skip`, {
-          exerciseId: s.exerciseId,
-          reason: s.reason,
-        });
-        if (!res.ok && res.status !== 202) toast("Couldn't skip that exercise. Try the Skip button.", 'danger');
+    }
+    if (pr) setPrMessage(pr);
+    for (let i = 0; i < skips.length; i++) {
+      try {
+        if (!ok(await sendHeld(writes.skips[i]))) failedOther.push(`the skip of ${nameOf(skips[i].exerciseId)}`);
+      } catch {
+        failedOther.push(`the skip of ${nameOf(skips[i].exerciseId)}`);
       }
-      for (const p of pains) {
-        const res = await enqueueAndSend(`/api/client/workout/${workoutId}/pain`, {
-          exerciseId: p.exerciseId,
-          reason: (p.setNumber ? `Set ${p.setNumber}: ${p.note}` : p.note).slice(0, 2000),
-          pain_type: null,
-          proceed: true,
-        });
-        if (!res.ok && res.status !== 202) toast("Couldn't send the pain report. Use Report pain.", 'danger');
+    }
+    for (let i = 0; i < pains.length; i++) {
+      try {
+        if (!ok(await sendHeld(writes.pains[i]))) failedOther.push(`the pain report on ${nameOf(pains[i].exerciseId)}`);
+      } catch {
+        failedOther.push(`the pain report on ${nameOf(pains[i].exerciseId)}`);
       }
-      // Bookkeeping for the coach (voice_logs): which turns were logged and
-      // what was sent. Same offline queue, after the sets, so it syncs when
-      // signal returns. Its failure never touches the sets.
-      if (record.ids.length || record.offline.length) {
-        void enqueueAndSend('/api/client/voice/logged', {
+    }
+
+    // Bookkeeping + the coach's one summary push (voice/logged route), last,
+    // through the same queue. If a set failed, it must say what really saved.
+    if (failedSets.length === 0) {
+      void sendHeld(writes.logged).catch(() => {});
+    } else {
+      const failed = new Set(failedSets.map((f) => f.body));
+      void cancelHeld([writes.logged]).then(() =>
+        enqueueAndSend('/api/client/voice/logged', {
           workoutId,
           ids: record.ids,
           offline: record.offline,
-          final: { sets: bodies, skips, pains },
-        }).catch(() => {});
-      }
-    } catch {
-      rollbackFrom(i, "Couldn't save the voice sets. Try again.");
+          final: { sets: bodies.filter((b) => !failed.has(b)), skips, pains },
+        }).catch(() => {}),
+      );
     }
+
+    if (failedSets.length === 0 && failedOther.length === 0) return;
+    if (failedSets.length) {
+      const failedBodies = failedSets.map((f) => f.body);
+      setState((prev) => revertVoiceBodies(prev, prevState, failedBodies));
+    }
+    const lines: string[] = [];
+    if (failedSets.length) {
+      const which = failedSets.map((f) => `${nameOf(f.body.exerciseId)} set ${f.body.setNumber}`).join(', ');
+      const why = failedSets.find((f) => f.error)?.error;
+      lines.push(`Couldn't save ${which}${why ? ` (${why})` : ''}.`);
+    }
+    if (failedOther.length) {
+      lines.push(`Couldn't send ${failedOther.join(' or ')}: use the Skip or Report pain button.`);
+    } else if (skips.length || pains.length) {
+      lines.push(
+        `Your ${[skips.length ? 'skip' : '', pains.length ? 'pain report' : ''].filter(Boolean).join(' and ')} went through.`,
+      );
+    }
+    toast(lines.join(' '), 'danger');
   }
 
   function commitVoiceDraft(d: VoiceDraft, record: VoiceRecord) {
     if (!current) return;
     pendingVoiceRef.current?.send(); // an earlier commit goes out first
-    const { bodies } = draftToSetBodies(d, state.map((e) => ({ id: e.id, isCardio: e.isCardio })));
+    const { bodies } = draftToSetBodies(
+      d,
+      state.map((e) => ({ id: e.id, isCardio: e.isCardio, sets: e.sets })),
+    );
     const skips = d.skips;
     const pains = d.pains;
     if (bodies.length === 0 && skips.length === 0 && pains.length === 0) return;
 
     const prevState = state;
     const prevIdx = currentIdx;
+    const prevCur = state[currentIdx];
     const skipIds = skips.map((s) => s.exerciseId);
-    const painIds = new Set(pains.map((p) => p.exerciseId));
-    const touched = new Set([...bodies.map((b) => b.exerciseId), ...skipIds, ...painIds]);
+    const painIds = [...new Set(pains.map((p) => p.exerciseId))];
 
     // Same optimistic state change a manual save makes.
     const next = applyBodiesToState(state, bodies, skipIds).map((e) =>
-      painIds.has(e.id) ? { ...e, painReportedAndContinuing: true } : e,
+      painIds.includes(e.id) ? { ...e, painReportedAndContinuing: true } : e,
     );
     setState(next);
+
+    // Where to go next, decided like a manual save: count the sets (never
+    // trust a 'completed' status from the server, it comes with set 1), hand
+    // a superset over to its partner, rest only between sets and rounds.
     const cur = next[currentIdx];
-    const curDone = !!cur && cur.logStatus != null;
-    if (curDone) setCurrentIdx(advanceFrom(next, currentIdx));
+    const addedHere = bodies.some(
+      (b) => b.exerciseId === current.id && !prevCur.sets.some((s) => s.setNumber === b.setNumber),
+    );
+    let idxAfter = currentIdx;
+    let wantRest = false;
+    if (cur && cur.logStatus === 'skipped') {
+      idxAfter = nextOpenIdx(next, currentIdx, finished);
+    } else if (cur && addedHere) {
+      const curDone = cur.prescribedSets != null && cur.sets.length >= cur.prescribedSets;
+      const route = routeAfterLog(next, currentIdx, curDone, finished);
+      idxAfter = route.idx;
+      wantRest = route.rest;
+    }
+    setCurrentIdx(idxAfter);
     clearDraft(current.id);
-    setResting(bodies.some((b) => b.exerciseId === current.id) && !curDone);
 
     const parts: string[] = [];
     if (bodies.length) parts.push(`Logged ${bodies.length} set${bodies.length === 1 ? '' : 's'}`);
@@ -594,6 +622,43 @@ export function WorkoutSession({
     if (pains.length) parts.push('pain noted');
     const label = parts.join(', ');
 
+    // Persist every write now, held until the undo window ends.
+    const holdUntil = Date.now() + UNDO_WINDOW_MS;
+    const base = `/api/client/workout/${workoutId}`;
+    const writesReady: Promise<VoiceWrites> = (async () => {
+      const sets: HeldWrite[] = [];
+      for (const b of bodies) sets.push(await enqueueHeld(`${base}/set`, { ...b, source: 'voice' }, holdUntil));
+      const skipW: HeldWrite[] = [];
+      for (const s of skips) {
+        skipW.push(
+          await enqueueHeld(`${base}/skip`, { exerciseId: s.exerciseId, reason: s.reason, source: 'voice' }, holdUntil),
+        );
+      }
+      const painW: HeldWrite[] = [];
+      for (const p of pains) {
+        painW.push(
+          await enqueueHeld(
+            `${base}/pain`,
+            {
+              exerciseId: p.exerciseId,
+              reason: (p.setNumber ? `Set ${p.setNumber}: ${p.note}` : p.note).slice(0, 2000),
+              pain_type: null,
+              proceed: true,
+              source: 'voice',
+            },
+            holdUntil,
+          ),
+        );
+      }
+      const logged = await enqueueHeld(
+        '/api/client/voice/logged',
+        { workoutId, ids: record.ids, offline: record.offline, final: { sets: bodies, skips, pains } },
+        holdUntil,
+      );
+      return { sets, skips: skipW, pains: painW, logged };
+    })();
+
+    const manualSeqAtCommit = manualSeqRef.current;
     let settled = false;
     const finish = () => {
       settled = true;
@@ -604,24 +669,33 @@ export function WorkoutSession({
     const send = () => {
       if (settled) return;
       finish();
-      const run = sendVoice(bodies, skips, pains, prevState, touched, record);
+      const run = writesReady.then((w) => sendVoice(w, bodies, skips, pains, prevState, record));
       inflightVoiceRef.current = run;
       void run.finally(() => {
         if (inflightVoiceRef.current === run) inflightVoiceRef.current = null;
       });
     };
+    // Undo takes back only the voice sets, skips and pain flags: a set the
+    // client logged by hand during the window stays where it is.
     const revert = () => {
       if (settled) return;
       finish();
-      setState((prev) => prev.map((e) => (touched.has(e.id) ? prevState.find((p) => p.id === e.id) ?? e : e)));
-      setCurrentIdx(prevIdx);
-      setResting(false);
+      void writesReady.then((w) => cancelHeld([...w.sets, ...w.skips, ...w.pains, w.logged]));
+      setState((prev) => revertVoiceBodies(prev, prevState, bodies, skipIds, painIds));
+      setCurrentIdx((idx) => (idx === idxAfter ? prevIdx : idx));
     };
-    const timer = window.setTimeout(send, UNDO_WINDOW_MS);
+    // The rest timer starts when the undo window closes, so it never
+    // covers the Undo bar. A manual set in the meantime runs its own.
+    const timer = window.setTimeout(() => {
+      send();
+      if (wantRest && manualSeqRef.current === manualSeqAtCommit && currentIdxRef.current === idxAfter) {
+        setResting(true);
+      }
+    }, UNDO_WINDOW_MS);
     pendingVoiceRef.current = { send, revert };
     // When this finished the whole workout, send now: the done screen
     // takes over and there is nothing left to undo into.
-    if (next.every((e) => e.logStatus != null)) send();
+    if (next.every(finished)) send();
     else setUndoLabel(label.charAt(0).toUpperCase() + label.slice(1));
   }
 
@@ -718,11 +792,30 @@ export function WorkoutSession({
   const sortedSets = [...current.sets].sort((a, b) => a.setNumber - b.setNumber);
   const lastTime = lastTimeText(current.priorSets, current.isCardio);
   const chip = cueChip(current.cue);
-  // Faint suggestions in empty fields.
-  const prevSet = sortedSets[sortedSets.length - 1] ?? null;
-  const priorSame = current.priorSets.find((s) => s.setNumber === setNumber) ?? null;
-  const suggestWeight = prevSet?.weight ?? priorSame?.weight ?? cueWeight(current.cue);
-  const suggestReps = prevSet?.reps ?? priorSame?.reps ?? null;
+  const editing = draft.editingSetNumber != null;
+  const nums = current.isCardio ? null : formNumbers();
+  const canLog = current.isCardio
+    ? num(draft.cardioMin) != null
+    : nums != null && nums.weight != null && nums.reps != null;
+  const logAction = bestMode
+    ? editing
+      ? 'Save best set'
+      : 'Log best set'
+    : editing
+      ? `Save set ${setNumber}`
+      : isLastPrescribed
+        ? 'Log final set'
+        : 'Log set';
+  // Empty fields with a suggestion: the button names the numbers it will
+  // log, so it reads as ready (never as a greyed-out button next to faint
+  // numbers). Nothing to suggest and nothing typed: it says what it needs.
+  const logLabel = !canLog
+    ? current.isCardio
+      ? 'Type the minutes'
+      : 'Type weight and reps'
+    : nums?.fromSuggestion
+      ? `${logAction} · ${fmtW(nums.weight)} ${draft.unit} × ${nums.reps}`
+      : logAction;
 
   return (
     <main className={`flex flex-1 flex-col px-[22px] py-6 short:pt-3 max-w-md w-full mx-auto ${voiceOn ? 'pb-44' : ''}`}>
@@ -741,7 +834,7 @@ export function WorkoutSession({
         <SupersetPanel a={supersetPair[0]} b={supersetPair[1]} activeId={current.id} />
       )}
 
-      <ExerciseHeading ex={current} />
+      <ExerciseHeading ex={current} done={finished(current)} />
 
       {lastTime && (
         <div className="-mt-2 mb-5 short:mb-4 flex items-baseline gap-2.5">
@@ -791,8 +884,8 @@ export function WorkoutSession({
         ) : (
           <BigNumbers
             draft={draft}
-            suggestWeight={suggestWeight}
-            suggestReps={suggestReps}
+            suggestWeight={suggestion?.weight ?? null}
+            suggestReps={suggestion?.reps ?? null}
             onPatch={(patch) => patchDraft(current.id, patch)}
           />
         )}
@@ -801,17 +894,9 @@ export function WorkoutSession({
           type="button"
           className="btn-glow mt-4 w-full"
           onClick={() => submitSet()}
-          disabled={isFormEmpty(current.isCardio, draft)}
+          disabled={!canLog}
         >
-          {bestMode
-            ? draft.editingSetNumber != null
-              ? 'Save best set'
-              : 'Log best set'
-            : draft.editingSetNumber != null
-              ? `Save set ${setNumber}`
-              : isLastPrescribed
-                ? 'Log final set'
-                : 'Log set'}
+          {logLabel}
         </button>
 
         {(() => {
@@ -938,15 +1023,18 @@ export function WorkoutSession({
           workoutId={workoutId}
           exercises={state}
           currentId={current.id}
-          currentSetNumber={current.sets.length + 1}
+          currentSetNumber={nextSetNumber(current.sets)}
           defaultUnit={draft.unit}
           onCommit={commitVoiceDraft}
         />
       )}
 
+      {/* A voice log's rest starts only when this window closes; z-[55]
+          still keeps Undo reachable over a rest timer a manual set started
+          meanwhile (the timer is z-50). */}
       {undoLabel && (
         <div
-          className="fixed inset-x-0 z-40 flex justify-center px-4"
+          className={`fixed inset-x-0 flex justify-center px-4 ${resting ? 'z-[55]' : 'z-40'}`}
           style={{ bottom: 'max(7.5rem, calc(env(safe-area-inset-bottom) + 7rem))' }}
           role="status"
         >
@@ -1000,9 +1088,39 @@ export function WorkoutSession({
   );
 }
 
-function isFormEmpty(isCardio: boolean, draft: Draft): boolean {
-  if (isCardio) return !draft.cardioMin;
-  return !draft.weight || !draft.reps;
+/** The unit this exercise was last logged in (today, else last time, else the cue). */
+function historyUnit(ex: ExerciseState | null): 'kg' | 'lb' | null {
+  if (!ex) return null;
+  const isUnit = (u: unknown): u is 'kg' | 'lb' => u === 'kg' || u === 'lb';
+  const today = [...ex.sets].sort((a, b) => b.setNumber - a.setNumber).find((s) => isUnit(s.unit));
+  if (today) return today.unit as 'kg' | 'lb';
+  const last = [...ex.priorSets].sort((a, b) => b.setNumber - a.setNumber).find((s) => isUnit(s.unit));
+  if (last) return last.unit as 'kg' | 'lb';
+  const cueUnit = ex.cue.kind === 'first' ? null : ex.cue.unit;
+  return isUnit(cueUnit) ? cueUnit : null;
+}
+
+/**
+ * Suggested numbers for the next set: the set just done, else the same set
+ * last time, else the cue's weight. A weight only counts in the unit the
+ * form is in (160 lb is not 160 kg).
+ */
+function suggestFor(
+  ex: ExerciseState,
+  setNumber: number,
+  unit: 'kg' | 'lb',
+): { weight: number | null; reps: number | null } | null {
+  const sorted = [...ex.sets].sort((a, b) => a.setNumber - b.setNumber);
+  const prevSet = sorted[sorted.length - 1] ?? null;
+  const priorSame = ex.priorSets.find((s) => s.setNumber === setNumber) ?? null;
+  const sameUnit = (u: string | null | undefined) => !u || u === unit;
+  let weight: number | null = null;
+  if (prevSet?.weight != null && sameUnit(prevSet.unit)) weight = prevSet.weight;
+  else if (priorSame?.weight != null && sameUnit(priorSame.unit)) weight = priorSame.weight;
+  else if (ex.cue.kind !== 'first' && sameUnit(ex.cue.unit)) weight = ex.cue.weight;
+  const reps = prevSet?.reps ?? priorSame?.reps ?? null;
+  if (weight == null && reps == null) return null;
+  return { weight, reps };
 }
 
 // ---------------------------------------------------------------------------
@@ -1037,7 +1155,10 @@ function cueChip(cue: Cue): { text: string; tone: 'green' | 'sky' } | null {
     case 'first':
       return { text: 'First time: pick a weight', tone: 'green' };
     case 'keep':
-      return { text: `Beat ${fmtW(cue.weight)} × ${cue.repsToBeat}`, tone: 'green' };
+      return {
+        text: `Beat ${fmtW(cue.weight)}${cue.unit ? ` ${cue.unit}` : ''} × ${cue.repsToBeat}`,
+        tone: 'green',
+      };
     case 'beat':
       return { text: `Go above ${fmtW(cue.weight)} ${cue.unit}, ${cue.repFloor}+ reps`, tone: 'sky' };
     case 'log_reps':
@@ -1045,10 +1166,6 @@ function cueChip(cue: Cue): { text: string; tone: 'green' | 'sky' } | null {
     default:
       return null;
   }
-}
-
-function cueWeight(cue: Cue): number | null {
-  return cue.kind === 'first' ? null : cue.weight;
 }
 
 /** "+2.5 kg" / "+1 rep" against the same set last session; only gains. */
@@ -1084,6 +1201,7 @@ function BigNumbers({
 }) {
   const weightId = useId();
   const repsId = useId();
+  const negative = draft.weight.trim().startsWith('-');
   return (
     <div className="mt-4 flex items-stretch">
       <div className="min-w-0 flex-1">
@@ -1114,6 +1232,19 @@ function BigNumbers({
               {u}
             </button>
           ))}
+          {/* The iPhone decimal keypad has no minus key: counterweighted
+              machines (pendulum squat, assisted pull-up) need this. Lit
+              while the weight is negative. */}
+          <button
+            type="button"
+            onClick={() => onPatch({ weight: toggleWeightSign(draft.weight) })}
+            aria-label={negative ? 'Make the weight positive' : 'Make the weight negative (counterweighted machine)'}
+            aria-pressed={negative}
+            title="Negative for counterweighted machines (e.g. pendulum, assisted pull-up)"
+            className={`lab py-1 transition-colors ${negative ? 'text-primary-hi' : 'hover:text-text'}`}
+          >
+            ±
+          </button>
         </div>
       </div>
       <div className="mx-4 w-px self-center bg-white/[0.08]" style={{ height: 70 }} />
@@ -1169,7 +1300,7 @@ function BigMinutes({
   );
 }
 
-/** Notes, RIR, negative weight and video: tucked away until needed. */
+/** Notes, RIR and video: tucked away until needed. */
 function MoreFields({
   draft,
   isCardio,
@@ -1181,8 +1312,7 @@ function MoreFields({
   onPatch: (patch: Partial<Draft>) => void;
   video: ReactNode;
 }) {
-  const hasExtras =
-    !!draft.notes || !!draft.rir || !!draft.videoUrl || !!draft.videoError || draft.weight.trim().startsWith('-');
+  const hasExtras = !!draft.notes || !!draft.rir || !!draft.videoUrl || !!draft.videoError;
   const [open, setOpen] = useState(false);
   const shown = open || hasExtras;
   const rirId = useId();
@@ -1200,33 +1330,18 @@ function MoreFields({
       {shown && (
         <div className="mt-2 space-y-3">
           {!isCardio && (
-            <div className="flex items-end gap-2">
-              <div className="flex-1">
-                <label htmlFor={rirId} className="lab mb-1 block">
-                  RIR (optional)
-                </label>
-                <input
-                  id={rirId}
-                  type="number"
-                  inputMode="numeric"
-                  value={draft.rir}
-                  onChange={(e) => onPatch({ rir: e.target.value })}
-                  className="num h-11 w-full rounded-[12px] border border-white/[0.07] bg-white/[0.04] px-3 text-text focus:border-primary/60 focus:outline-none focus:ring-2 focus:ring-primary/20"
-                />
-              </div>
-              <button
-                type="button"
-                onClick={() => onPatch({ weight: toggleWeightSign(draft.weight) })}
-                aria-label="Toggle negative weight"
-                title="Negative for counterweighted machines (e.g. pendulum)"
-                className={`h-11 shrink-0 rounded-[12px] border px-3 text-sm transition-colors ${
-                  draft.weight.trim().startsWith('-')
-                    ? 'border-primary/40 bg-primary/15 text-primary-hi'
-                    : 'border-white/[0.07] bg-white/[0.04] text-muted hover:text-text'
-                }`}
-              >
-                ± Negative
-              </button>
+            <div>
+              <label htmlFor={rirId} className="lab mb-1 block">
+                RIR (optional)
+              </label>
+              <input
+                id={rirId}
+                type="number"
+                inputMode="numeric"
+                value={draft.rir}
+                onChange={(e) => onPatch({ rir: e.target.value })}
+                className="num h-11 w-full rounded-[12px] border border-white/[0.07] bg-white/[0.04] px-3 text-text focus:border-primary/60 focus:outline-none focus:ring-2 focus:ring-primary/20"
+              />
             </div>
           )}
           <TextareaField
