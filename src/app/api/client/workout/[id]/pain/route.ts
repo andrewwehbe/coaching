@@ -17,8 +17,13 @@ const Body = z.object({
   // workout advances. true: client chose to continue logging this exercise
   // anyway. Status stays 'completed' so the regular /set route can keep
   // upserting sets, but pain_reason is still recorded and the coach is
-  // alerted just the same.
+  // alerted just the same. (exercise_logs.status is NOT NULL, so a pain
+  // reported before any set also reads 'completed' here; the logger counts
+  // sets to decide "done", and finishing the workout turns a set-less one
+  // into 'pain', see settlePainWithoutSets.)
   proceed: z.boolean().optional(),
+  // 'voice': alert row only; the voice log sends one summary push.
+  source: z.enum(['voice']).optional(),
 });
 
 type Params = Promise<{ id: string }>;
@@ -75,6 +80,7 @@ export async function POST(req: Request, props: { params: Params }) {
       reason: parsed.data.reason,
       pain_type: parsed.data.pain_type ?? null,
     },
+    push: parsed.data.source !== 'voice',
   });
 
   return NextResponse.json({ ok: true });

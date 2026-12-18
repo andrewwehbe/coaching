@@ -66,6 +66,11 @@ export async function insertAlert(args: {
   type: AlertType;
   message: string;
   data?: Record<string, unknown>;
+  /**
+   * false = write the alert row only, no coach push. Voice logging sends
+   * one summary push for the whole save instead (voice/logged route).
+   */
+  push?: boolean;
 }): Promise<void> {
   const supa = db();
   await supa.from('alerts').insert({
@@ -75,7 +80,7 @@ export async function insertAlert(args: {
     data: args.data ?? null,
   });
 
-  if (PUSHABLE.has(args.type)) {
+  if (args.push !== false && PUSHABLE.has(args.type)) {
     // after() keeps the function alive until the push is delivered. A bare
     // `void` promise can be frozen with the function once the response has
     // gone out, so the push may never leave.

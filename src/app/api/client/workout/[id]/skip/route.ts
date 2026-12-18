@@ -9,6 +9,8 @@ import { quoteClientText } from '@/lib/client-text';
 const Body = z.object({
   exerciseId: z.string().uuid(),
   reason: z.string().min(1).max(2000),
+  // 'voice': alert row only; the voice log sends one summary push.
+  source: z.enum(['voice']).optional(),
 });
 
 type Params = Promise<{ id: string }>;
@@ -62,6 +64,7 @@ export async function POST(req: Request, props: { params: Params }) {
         exercise_name: ex.name,
         reason: parsed.data.reason,
       },
+      push: parsed.data.source !== 'voice',
     });
   }
 

@@ -6,12 +6,34 @@ import { insertAlert } from '@/lib/notify';
 
 type Params = Promise<{ id: string }>;
 
+/**
+ * A pain report with "continue" made before any set leaves an exercise log
+ * reading 'completed' (status is NOT NULL). If no set ever followed, the
+ * exercise was not done: on finishing, it becomes 'pain' (stopped for pain).
+ * Best effort; finishing never fails on it.
+ */
+async function settlePainWithoutSets(workoutId: string): Promise<void> {
+  const supa = db();
+  const { data } = await supa
+    .from('exercise_logs')
+    .select('id, sets(id)')
+    .eq('workout_id', workoutId)
+    .eq('status', 'completed')
+    .not('pain_reason', 'is', null);
+  const ids = (data ?? [])
+    .filter((l) => ((l.sets as unknown[] | null) ?? []).length === 0)
+    .map((l) => l.id as string);
+  if (ids.length) await supa.from('exercise_logs').update({ status: 'pain' }).in('id', ids);
+}
+
 export async function POST(_req: Request, props: { params: Params }) {
   const { id } = await props.params;
   const ctx = await loadOpenClientWorkout(id);
   if (!ctx) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const supa = db();
+
+  await settlePainWithoutSets(ctx.workout.id).catch(() => {});
 
   const { count } = await supa
     .from('exercise_logs')

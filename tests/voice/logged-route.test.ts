@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { HACK, LEG_EXT, WORKOUT } from './fixtures';
+import { CALVES, HACK, LEG_EXT, WORKOUT } from './fixtures';
 
 // ---- Mocks: no database, no real session. ----
 const cookieValue = { current: 'session-token' as string | null };
@@ -15,19 +15,37 @@ vi.mock('@/lib/log', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(
 const guard = { result: null as unknown };
 vi.mock('@/lib/workout-guard', () => ({ loadClientWorkout: vi.fn(async () => guard.result) }));
 const dayExercises = { ids: [HACK] as string[] };
+const NAMES: Record<string, string> = { [HACK]: 'Hack Squat', [LEG_EXT]: 'Leg Extension', [CALVES]: 'Standing Calf Raise' };
 vi.mock('@/lib/supabase', () => ({
   db: () => ({
     from: () => ({
       select: () => ({
         eq: () => ({
           in: async (_col: string, ids: string[]) => ({
-            data: ids.filter((i) => dayExercises.ids.includes(i)).map((id) => ({ id })),
+            data: ids.filter((i) => dayExercises.ids.includes(i)).map((id) => ({ id, name: NAMES[id] })),
           }),
         }),
       }),
     }),
   }),
 }));
+// after() needs a request scope; collect the callbacks and run them by hand.
+const afterFns: Array<() => unknown> = [];
+vi.mock('next/server', async (orig) => ({
+  ...(await orig<typeof import('next/server')>()),
+  after: (fn: () => unknown) => {
+    afterFns.push(fn);
+  },
+}));
+const pushes: Array<{ title: string; body: string }> = [];
+vi.mock('@/lib/push', () => ({
+  sendPushToCoach: async (p: { title: string; body: string }) => {
+    pushes.push(p);
+  },
+}));
+const runAfter = async () => {
+  for (const fn of afterFns.splice(0)) await fn();
+};
 const markVoiceLogged = vi.fn(async (_o: unknown) => {});
 const writeVoiceLogs = vi.fn(async (_r: unknown[]) => {});
 vi.mock('@/lib/voice/voice-log', () => ({
@@ -64,6 +82,9 @@ beforeEach(() => {
   guard.result = OWNED;
   markVoiceLogged.mockClear();
   writeVoiceLogs.mockClear();
+  dayExercises.ids = [HACK];
+  afterFns.length = 0;
+  pushes.length = 0;
 });
 
 describe('POST /api/client/voice/logged', () => {
@@ -100,6 +121,49 @@ describe('POST /api/client/voice/logged', () => {
     ]);
     expect(rows[0].loggedAt).toEqual(expect.any(String));
     expect(rows[0].final).toEqual(final);
+  });
+
+  it('sends ONE coach push summing up pain, sets, a note and a skip (pain first)', async () => {
+    dayExercises.ids = [HACK, CALVES];
+    const res = await call({
+      workoutId: WORKOUT,
+      ids: [],
+      final: {
+        sets: [
+          { exerciseId: HACK, setNumber: 2, weight: 75, unit: 'kg', reps: 6, rir: null, notes: 'felt easy' },
+          { exerciseId: HACK, setNumber: 3, weight: 75, unit: 'kg', reps: 6, rir: null },
+          { exerciseId: HACK, setNumber: 4, weight: 75, unit: 'kg', reps: 5, rir: null },
+        ],
+        skips: [{ exerciseId: CALVES, reason: 'machine taken' }],
+        pains: [{ exerciseId: HACK, setNumber: 3, note: 'Knee pain' }],
+      },
+    });
+    expect(res.status).toBe(200);
+    await runAfter();
+    expect(pushes).toEqual([
+      {
+        title: 'Voice log',
+        body: '🎙 Andrew · Hack Squat: knee pain · 3 sets · "felt easy" · skipped Standing Calf Raise',
+        url: '/coach',
+      },
+    ]);
+  });
+
+  it('no push for plain sets (they never pushed before)', async () => {
+    await call({ workoutId: WORKOUT, ids: [ID1], final });
+    await runAfter();
+    expect(pushes).toEqual([]);
+  });
+
+  it('no push when the coach logs a PT client', async () => {
+    guard.result = { ...OWNED, actor: 'coach' };
+    await call({
+      workoutId: WORKOUT,
+      ids: [],
+      final: { ...final, pains: [{ exerciseId: HACK, setNumber: null, note: 'Knee pain' }] },
+    });
+    await runAfter();
+    expect(pushes).toEqual([]);
   });
 
   it('400 on a bad payload', async () => {

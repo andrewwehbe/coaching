@@ -25,6 +25,9 @@ const Body = z.object({
   // Stored as-is in sets.video_url (legacy column name) and signed at read time.
   videoPath: z.string().min(1).max(500).nullable().optional(),
   notes: z.string().max(2000).nullable().optional(),
+  // 'voice' = sent by voice logging: the note alert row is still written,
+  // but the coach push is left to the voice log's single summary push.
+  source: z.enum(['voice']).optional(),
 });
 
 type Params = Promise<{ id: string }>;
@@ -139,6 +142,7 @@ export async function POST(req: Request, props: { params: Params }) {
           source: 'set_note',
           note: noteText,
         },
+        push: parsed.data.source !== 'voice',
       });
     });
   }
