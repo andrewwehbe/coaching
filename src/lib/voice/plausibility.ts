@@ -8,6 +8,12 @@
  * The reference weight is the exercise's own history: the latest set done
  * this session (not the one being replaced), else the same set last time,
  * else last time's last set.
+ *
+ * Negative loads (counterweighted machines) and bodyweight (0) are real
+ * history too. A zero reference is skipped (nothing to compare a swing
+ * against, so a bodyweight exercise never flags every set); a negative one
+ * is compared on the signed difference, so "20" said for a "-20" machine
+ * is caught.
  */
 import { PLAUSIBLE_MAX_REPS, PLAUSIBLE_TENFOLD, PLAUSIBLE_WEIGHT_SWING } from './config';
 import type { CtxSet, DraftSet, VoiceExercise } from './types';
@@ -18,6 +24,9 @@ export type PlausibilityFlag = {
   reason: string;
 };
 
+/** Smallest reference a signed swing is measured against (kg). */
+const NEGATIVE_FLOOR_KG = 10;
+
 type HistoryExercise = Pick<VoiceExercise, 'isCardio' | 'unit' | 'logged' | 'lastTime'>;
 
 const fmt = (n: number) => (Number.isInteger(n) ? String(n) : String(Number(n.toFixed(2))));
@@ -27,7 +36,7 @@ function reference(
   ex: HistoryExercise,
 ): { set: CtxSet & { weight: number }; label: string } | null {
   const usable = (s: CtxSet): s is CtxSet & { weight: number } =>
-    s.weight != null && s.weight > 0 && (s.unit ?? ex.unit) === row.unit;
+    s.weight != null && s.weight !== 0 && (s.unit ?? ex.unit) === row.unit;
   const today = [...ex.logged]
     .filter((s) => s.setNumber !== row.setNumber)
     .sort((a, b) => a.setNumber - b.setNumber)
@@ -56,10 +65,19 @@ export function checkPlausibility(row: DraftSet, ex: HistoryExercise): Plausibil
   const w = row.weight;
   const r = ref.set.weight;
   const said = `${ref.label} ${fmt(r)} ${row.unit}`;
-  if (w > 0 && (w / r >= PLAUSIBLE_TENFOLD || r / w >= PLAUSIBLE_TENFOLD)) {
-    return { kind: 'tenfold', reason: `Check: ${said}` };
+  if (w > 0 && r > 0) {
+    if (w / r >= PLAUSIBLE_TENFOLD || r / w >= PLAUSIBLE_TENFOLD) {
+      return { kind: 'tenfold', reason: `Check: ${said}` };
+    }
+    if (Math.abs(w - r) / r > PLAUSIBLE_WEIGHT_SWING) {
+      return { kind: 'weight', reason: `Check: ${said}` };
+    }
+    return null;
   }
-  if (Math.abs(w - r) / r > PLAUSIBLE_WEIGHT_SWING) {
+  // A sign or a zero is involved: signed difference against the size of the
+  // reference, with a floor so small counterweights (-5 -> -8) do not flag.
+  const floor = row.unit === 'lb' ? NEGATIVE_FLOOR_KG * 2.2 : NEGATIVE_FLOOR_KG;
+  if (Math.abs(w - r) / Math.max(Math.abs(r), floor) > PLAUSIBLE_WEIGHT_SWING) {
     return { kind: 'weight', reason: `Check: ${said}` };
   }
   return null;

@@ -25,13 +25,15 @@ Sets:
 - "copy the second one", "same as set 2", "copy the last one" = repeat that set's numbers (from this message, else done). Clear: no question.
 - "around 80", "about 80" = 80. No question, no note.
 - "add 2.5" = previous set's weight (done this session, else last time) plus 2.5.
+- Negative weights are real (counterweighted or assisted machines): "minus 20", "negative 20" or "-20" = weight -20. Keep the sign.
+- "bodyweight", "body weight" or "no weight" = weight 0 (no added load), not a question.
 - Unit as said, else the exercise unit. Never convert.
 - A real comment on a set ("felt easy") goes in its note, short (2-5 words), else note is null.
 - Cardio: minutes; weight and reps null.
 
 Skips and pain:
 - "skip calves, machine taken" = a skips entry. No sets.
-- Pain or discomfort = a pains entry, never a set note. set = the set they talked about just before mentioning it; "on the last set" or "on that one" = that exercise's latest set (drafted, else done); no set clear = null. note = a short clean label like "Knee pain" or "Lower back tight", not their words.
+- Pain or discomfort = a pains entry, never a set note. set = the set they talked about just before mentioning it, never one said after ("75 for 5, knee pain. Second set 80 for 5" = pain on set 1); "on the last set" or "on that one" = that exercise's latest set (drafted, else done); no set clear = null. note = a short clean label like "Knee pain" or "Lower back tight", not their words.
 
 Questions are shown to the client: "you", short, plain ("How many reps on set 3?"). Ask only when a number is missing or truly unclear: no numbers at all = no sets plus a question; weight without reps = the set with reps null plus a question. Never invent numbers.`;
 

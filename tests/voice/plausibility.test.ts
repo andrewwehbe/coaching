@@ -99,3 +99,41 @@ describe('flagDraft', () => {
     expect(rowSignature(row())).not.toBe(rowSignature(row({ weight: 75.5 })));
   });
 });
+
+// Item 4: negative history counts; bodyweight (0) never floods flags.
+describe('checkPlausibility: negative loads and bodyweight', () => {
+  const assisted = ex(HACK, {
+    logged: [{ setNumber: 1, weight: -20, unit: 'kg', reps: 10 }],
+    lastTime: [{ setNumber: 1, weight: -20, unit: 'kg', reps: 10 }],
+  });
+  const bodyweight = ex(HACK, {
+    logged: [{ setNumber: 1, weight: 0, unit: 'kg', reps: 12 }],
+    lastTime: [{ setNumber: 1, weight: 0, unit: 'kg', reps: 12 }],
+  });
+
+  it('a similar negative passes', () => {
+    expect(check({ weight: -20, reps: 9 }, assisted)).toBeNull();
+    expect(check({ weight: -25, reps: 9 }, assisted)).toBeNull();
+  });
+
+  it('a lost sign is caught against negative history', () => {
+    expect(check({ weight: 20, reps: 10 }, assisted)).toEqual({
+      kind: 'weight',
+      reason: 'Check: earlier today -20 kg',
+    });
+  });
+
+  it('small counterweight steps do not flag', () => {
+    const light = ex(HACK, { logged: [{ setNumber: 1, weight: -5, unit: 'kg', reps: 10 }] });
+    expect(check({ weight: -8, reps: 10 }, light)).toBeNull();
+  });
+
+  it('bodyweight history (0) never flags, whatever is said', () => {
+    expect(check({ weight: 0, reps: 12 }, bodyweight)).toBeNull();
+    expect(check({ weight: 10, reps: 10 }, bodyweight)).toBeNull();
+  });
+
+  it('bodyweight said on a loaded lift is checked', () => {
+    expect(check({ weight: 0, reps: 6 })).toEqual({ kind: 'weight', reason: 'Check: earlier today 72.5 kg' });
+  });
+});

@@ -10,6 +10,8 @@
  *   "copy the second one"       repeat a set from this message (or done)
  *   "knee pain" after a set     a pain flag on that set
  *   "no, the last one was 6"    fix the last row of the current draft
+ *   "minus 20 for 10"           negative load (counterweighted machine)
+ *   "bodyweight for 12"         no added weight = 0
  *
  * It only ever touches the current exercise. Anything it cannot read
  * becomes a question rather than a guess. Client-safe (no server imports):
@@ -53,7 +55,18 @@ function unitOf(tok: string | undefined): Unit | null {
   return null;
 }
 
-const isNum = (t: string | undefined): t is string => !!t && /^\d+(\.\d+)?$/.test(t);
+const isNum = (t: string | undefined): t is string => !!t && /^-?\d+(\.\d+)?$/.test(t);
+
+/**
+ * Signs and bodyweight, before tokenising. Counterweighted machines
+ * (pendulum squat, assisted pull-up) carry a negative load: "minus 20",
+ * "negative 20" and "-20" all mean -20. Bodyweight / no weight = 0 added.
+ */
+export function normalizeLoadWords(text: string): string {
+  return text
+    .replace(/\b(?:just\s+)?(?:(?:my\s+|the\s+)?body\s?weight|no\s+(?:added\s+)?weight)\b/g, '0')
+    .replace(/\b(?:minus|negative)\s+(?=\d)/g, '-');
+}
 
 function currentExercise(ctx: VoiceContext): VoiceExercise | undefined {
   return ctx.exercises.find((e) => e.id === ctx.currentExerciseId);
@@ -81,7 +94,9 @@ function parseSets(
     /\b(first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th) set\b/g,
     (_, o: string) => `set ${ORDINALS[o]}`,
   );
-  const tokens = ordinals.match(/\d+(?:\.\d+)?|[a-z]+|[,;.!?]/g) ?? [];
+  // A "-" glued to a number is a sign, unless it follows a word or number
+  // ("8-10" is a range, not 8 and -10).
+  const tokens = ordinals.match(/(?<![\w.])-\d+(?:\.\d+)?|\d+(?:\.\d+)?|[a-z]+|[,;.!?]/g) ?? [];
   const rows: DraftSet[] = [];
   const pains: DraftPain[] = [];
   let painSentence = -1; // one pain flag per sentence
@@ -247,7 +262,8 @@ function parseSets(
     }
     // Bare number with no weight yet: if a reps count follows, it is the
     // weight ("72.5 7 7 6"); otherwise we cannot tell what it is.
-    if (isNum(tokens[i + 1])) {
+    // Zero is never a rep count: it is bodyweight ("bodyweight, 12 reps").
+    if (isNum(tokens[i + 1]) || n === 0) {
       weight = n;
       continue;
     }
@@ -258,14 +274,15 @@ function parseSets(
 /** Applies a correction like "the last one was 6" to an existing draft. */
 function applyLastFix(text: string, draft: VoiceDraft): VoiceDraft | null {
   // "one" has already been normalised to "1" by this point.
-  const m = text.match(/\blast (?:one|1|set)\b(?: (?:was|is|should be|to))? (\d+(?:\.\d+)?)/);
+  const m = text.match(/\blast (?:one|1|set)\b(?: (?:was|is|should be|to))? (-?\d+(?:\.\d+)?)/);
   if (!m || draft.sets.length === 0) return null;
   const sets = draft.sets.slice();
   const last = sets[sets.length - 1];
   const v = Number(m[1]);
-  // A number bigger than any plausible rep count for this row is a weight.
+  // A number bigger than any plausible rep count for this row is a weight,
+  // and so is zero (bodyweight) or a negative (counterweighted machine).
   sets[sets.length - 1] =
-    last.reps != null && last.weight != null && v > 30
+    last.reps != null && last.weight != null && (v > 30 || v <= 0)
       ? { ...last, weight: v }
       : { ...last, reps: Math.round(v) };
   return { ...draft, sets };
@@ -300,7 +317,7 @@ export function parseLocally(
   draft?: VoiceDraft | null,
 ): VoiceDraft {
   const ex = currentExercise(ctx);
-  const text = normalizeSpokenNumbers(transcript);
+  const text = normalizeLoadWords(normalizeSpokenNumbers(transcript));
   const empty: VoiceDraft = { sets: [], skips: [], pains: [], questions: [] };
   if (!ex) {
     return { ...empty, questions: [{ exerciseId: null, setNumber: null, text: 'Which exercise is this for?' }] };

@@ -218,3 +218,37 @@ describe("parseLocally: Andrew's 12-17 test (offline simple mode)", () => {
     expect(d.pains.map((p) => p.setNumber)).toEqual([2]);
   });
 });
+
+// Item 4: signs and bodyweight.
+describe('parseLocally: negative weights and bodyweight', () => {
+  it.each([
+    ['minus 20 for 10'],
+    ['-20 for 10'],
+    ['negative 20 for 10'],
+    ['minus twenty for ten'],
+    ['-20 kg 10 reps'],
+  ])('%s = -20 x 10', (said) => {
+    expect(sets(said)).toEqual([[2, -20, 'kg', 10]]);
+  });
+
+  it.each([['bodyweight for 12'], ['body weight for 12'], ['no weight for 12'], ['just bodyweight, 12 reps']])(
+    '%s = 0 x 12',
+    (said) => {
+      expect(sets(said)).toEqual([[2, 0, 'kg', 12]]);
+    },
+  );
+
+  it('a range like 8-10 is not a negative', () => {
+    expect(sets('75 for 8-10')).toEqual([[2, 75, 'kg', 8], [3, 75, 'kg', 10]]);
+  });
+
+  it('a negative carries over to the next sets', () => {
+    expect(sets('minus 20 for 10, then 9')).toEqual([[2, -20, 'kg', 10], [3, -20, 'kg', 9]]);
+  });
+
+  it('"the last one was minus 25" fixes the weight', () => {
+    const base = parseLocally('minus 20 for 10', legsDay());
+    const fixed = parseLocally('no, the last one was minus 25', legsDay(), base);
+    expect(fixed.sets.map((s) => [s.weight, s.reps])).toEqual([[-25, 10]]);
+  });
+});

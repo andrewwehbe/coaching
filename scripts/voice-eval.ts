@@ -4,7 +4,7 @@
  *   npm run voice-eval            real Haiku + local baseline
  *   npm run voice-eval -- --local local parser only (no API calls)
  *
- * 33 realistic utterances against a fixed legs-day context (no database),
+ * 35 realistic utterances against a fixed legs-day context (no database),
  * each with the exact draft we expect. A case passes when the sets match
  * exactly (exercise, set number, weight, unit, reps, minutes), skips and
  * pain flags match (including the pain's set number, or null for the
@@ -16,7 +16,7 @@ import { config } from 'dotenv';
 
 import { parseWithClaude } from '../src/lib/voice/claude-parser';
 import { parseLocally } from '../src/lib/voice/local-parser';
-import type { VoiceContext, VoiceDraft } from '../src/lib/voice/types';
+import type { VoiceContext, VoiceDraft, VoiceExercise } from '../src/lib/voice/types';
 import { CALVES, CURL, HACK, LEG_EXT, legsDay, TREAD } from '../tests/voice/fixtures';
 
 config({ path: '.env.local', quiet: true });
@@ -48,6 +48,8 @@ type Case = {
   painNoteHas?: string;
   /** Another acceptable set list, for genuinely ambiguous input. */
   orSets?: ExpSet[];
+  /** Overrides on the current exercise (name, history), applied last. */
+  patch?: Partial<VoiceExercise>;
 };
 
 const CASES: Case[] = [
@@ -120,6 +122,15 @@ const CASES: Case[] = [
     said: 'My lower back is a bit tight today. 75 for 5, 80 for 5, 80 for 5.',
     sets: [['LE', 1, 75, 'kg', 5], ['LE', 2, 80, 'kg', 5], ['LE', 3, 80, 'kg', 5]],
     pains: [['LE', null]], painNoteHas: 'back' },
+  // Counterweighted machine: the load is negative and history says so.
+  { name: 'negative weight: minus 20 for 10', said: 'minus 20 for 10',
+    patch: {
+      name: 'Assisted Pull-up',
+      logged: [{ setNumber: 1, weight: -20, unit: 'kg', reps: 10 }],
+      lastTime: [{ setNumber: 1, weight: -25, unit: 'kg', reps: 9 }, { setNumber: 2, weight: -25, unit: 'kg', reps: 8 }],
+    },
+    sets: [['H', 2, -20, 'kg', 10]] },
+  { name: 'bodyweight for 12', freshEx: 'CA', said: 'bodyweight for 12', sets: [['CA', 1, 0, 'kg', 12]] },
 ];
 
 function contextFor(c: Case): VoiceContext {
@@ -136,6 +147,9 @@ function contextFor(c: Case): VoiceContext {
   }
   if (c.current) base.currentExerciseId = NAMES[c.current];
   if (c.currentSet) base.currentSetNumber = c.currentSet;
+  if (c.patch) {
+    base.exercises = base.exercises.map((e) => (e.id === base.currentExerciseId ? { ...e, ...c.patch } : e));
+  }
   return base;
 }
 
