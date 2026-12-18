@@ -17,6 +17,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { IDLE_STOP_MS, VOICE_LANG } from '@/lib/voice/config';
+import { newMeter, noteResult, noteSound, noteSpeech, resetMeter, type VoiceMeter } from '@/lib/voice/level';
 
 // Minimal Web Speech typings (not in TypeScript's DOM lib).
 type SpeechAlternative = { transcript: string };
@@ -31,6 +32,10 @@ interface SpeechRecognitionLike {
   onresult: ((e: SpeechResultEvent) => void) | null;
   onerror: ((e: SpeechErrorEvent) => void) | null;
   onend: (() => void) | null;
+  onsoundstart: (() => void) | null;
+  onsoundend: (() => void) | null;
+  onspeechstart: (() => void) | null;
+  onspeechend: (() => void) | null;
   start(): void;
   stop(): void;
   abort(): void;
@@ -38,11 +43,12 @@ interface SpeechRecognitionLike {
 type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
 
 /**
- * No level meter: opening a second mic stream next to the recogniser makes
+ * No volume meter: opening a second mic stream next to the recogniser makes
  * Edge and Chrome on Windows return empty transcripts (tested 2026-12-17:
  * recognition works alone, returns blank finals with a parallel
  * getUserMedia, with or without echo cancellation). iOS had the same
- * problem. The waveform shows its idle animation instead.
+ * problem. The waveform is driven by the recogniser's own sound, speech and
+ * result events instead (src/lib/voice/level.ts).
  */
 
 /** Restarts that fail this fast, this many times in a row, end the turn. */
@@ -79,8 +85,10 @@ export function useVoiceCapture(opts: {
   const [status, setStatus] = useState<CaptureStatus>('idle');
   const [text, setText] = useState('');
   const [problem, setProblem] = useState<CaptureProblem>(null);
-  /** Always null now (see the note above); kept so the waveform API is unchanged. */
-  const analyser: AnalyserNode | null = null;
+  /** Live level for the waveform, from the recogniser's events (read per frame). */
+  const meterRef = useRef<VoiceMeter>(newMeter());
+  /** Heard-text length of the current session, for the result burst. */
+  const heardLenRef = useRef(0);
 
   const recRef = useRef<SpeechRecognitionLike | null>(null);
   /** Words from earlier recognition sessions in this turn. */
@@ -120,6 +128,7 @@ export function useVoiceCapture(opts: {
     doneRef.current = true;
     clearTimers();
     recRef.current = null;
+    resetMeter(meterRef.current);
     setStatus('idle');
     const words = allWords();
     // Words were heard: a late "no-speech" from a restarted session is noise.
@@ -137,7 +146,14 @@ export function useVoiceCapture(opts: {
     rec.maxAlternatives = 1;
     finalRef.current = '';
     interimRef.current = '';
+    heardLenRef.current = 0;
+    resetMeter(meterRef.current);
 
+    const now = () => performance.now();
+    rec.onsoundstart = () => noteSound(meterRef.current, true, now());
+    rec.onsoundend = () => noteSound(meterRef.current, false, now());
+    rec.onspeechstart = () => noteSpeech(meterRef.current, true, now());
+    rec.onspeechend = () => noteSpeech(meterRef.current, false, now());
     rec.onresult = (e) => {
       let fin = '';
       let interim = '';
@@ -148,6 +164,10 @@ export function useVoiceCapture(opts: {
       }
       finalRef.current = fin.trim();
       interimRef.current = interim.trim();
+      // New words since the last result = a burst on the waveform.
+      const len = finalRef.current.length + interimRef.current.length;
+      noteResult(meterRef.current, len - heardLenRef.current, now());
+      heardLenRef.current = len;
       lastActivityRef.current = Date.now();
       fastFailsRef.current = 0;
       setText(allWords());
@@ -223,6 +243,7 @@ export function useVoiceCapture(opts: {
       /* already stopped */
     }
     recRef.current = null;
+    resetMeter(meterRef.current);
     setStatus('idle');
   }, [clearTimers]);
 
@@ -273,5 +294,5 @@ export function useVoiceCapture(opts: {
     };
   }, [stop]);
 
-  return { supported, status, text, problem, analyser, start, stop, cancel };
+  return { supported, status, text, problem, meter: meterRef, start, stop, cancel };
 }

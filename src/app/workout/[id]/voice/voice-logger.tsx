@@ -461,10 +461,12 @@ export function VoiceLogger({
             simpleMode={phase === 'review' ? deviceReason : null}
           />
 
-          {(phase === 'listening' || phase === 'thinking' || heard) && (
+          {/* No live words while listening (Andrew, 12-18): just the
+              listening state. What was heard shows once they stop. */}
+          {phase !== 'listening' && (phase === 'thinking' || heard) && (
             <Transcript
-              text={phase === 'listening' ? capture.text : heard}
-              placeholder={phase === 'listening' ? 'Say it like: 72.5 for 7, then 7, then 6' : ''}
+              text={heard}
+              placeholder=""
               dim={phase === 'thinking'}
               tight={(draft?.sets.length ?? 0) > DENSE_ROWS}
               // Once the words are read, the sets matter more: long
@@ -477,7 +479,7 @@ export function VoiceLogger({
 
           {phase === 'listening' && (
             <div className="mt-6">
-              <Waveform analyser={capture.analyser} active />
+              <Waveform meter={capture.meter} active />
               {/* The floating mic is hidden under the sheet, so a tap-to-talk
                   turn needs its own stop: this mic, live, stops and reads.
                   Hold-to-talk still ends on release (the press that opened
