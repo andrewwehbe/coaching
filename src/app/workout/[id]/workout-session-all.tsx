@@ -3,23 +3,23 @@
 import { useId, useState } from 'react';
 
 import { SelfNoteCard } from './self-note-card';
-import { Button } from '@/components/ui';
 import { enqueueAndSend } from '@/lib/offline-queue';
 import { toggleWeightSign } from '@/lib/weight';
 import {
   advanceFrom,
   CoachNoteCard,
   DeloadCard,
-  describeSet,
   DoneScreen,
   EndSessionSheet,
   ExerciseHeading,
+  ExercisePager,
+  LastTimeLine,
   NoExercisesScreen,
   num,
   PainModal,
+  QuietAction,
   ReasonModal,
   SessionChrome,
-  SessionFooter,
   useOfflineSync,
   useWorkoutLifecycle,
   type LoggedSet,
@@ -316,115 +316,103 @@ export function WorkoutSessionAll({
   }
 
   const rows = rowsByExerciseId[current.id] ?? [];
+  const isLastOpen = completedCount === state.length - 1 && current.logStatus == null;
+  const selfNote = (
+    <SelfNoteCard
+      key={current.id}
+      workoutId={workoutId}
+      exerciseId={current.id}
+      note={current.selfNote}
+      className="ml-auto"
+      onChange={(note) =>
+        setState((prev) => prev.map((e) => (e.id === current.id ? { ...e, selfNote: note } : e)))
+      }
+    />
+  );
 
   return (
-    <main className="flex flex-1 flex-col px-5 py-6 max-w-md w-full mx-auto">
+    <main className="flex flex-1 flex-col px-6 pt-2 pb-6 max-w-md w-full mx-auto">
       <SessionChrome
         dayLabel={dayLabel}
         completedCount={completedCount}
         total={state.length}
-        currentIdx={currentIdx}
-        onPrev={() => setCurrentIdx((i) => Math.max(0, i - 1))}
-        onNext={() => setCurrentIdx((i) => Math.min(state.length - 1, i + 1))}
+        onEnd={() => setModal({ kind: 'end' })}
         online={online}
         pending={pending}
       />
 
-      <CoachNoteCard note={current.coachNote} />
-
-      <SelfNoteCard
-        workoutId={workoutId}
-        exerciseId={current.id}
-        note={current.selfNote}
-        onChange={(note) =>
-          setState((prev) =>
-            prev.map((e) => (e.id === current.id ? { ...e, selfNote: note } : e))
-          )
-        }
-      />
-
-      <ExerciseHeading ex={current} />
-
-      {isDeload && <DeloadCard className="mb-4" />}
-
-      {current.priorSets.length > 0 && (
-        <section className="mb-4 rounded-2xl border border-border bg-surface/40 px-4 py-3">
-          <p className="text-[10px] uppercase tracking-[0.18em] text-faint mb-2">Last session</p>
-          <ul className="space-y-1 text-sm tabular-nums">
-            {[...current.priorSets]
-              .sort((a, b) => a.setNumber - b.setNumber)
-              .map((s) => (
-                <li key={s.setNumber} className="flex items-center justify-between">
-                  <span className="text-faint">Set {s.setNumber}</span>
-                  <span className="text-text font-medium">{describeSet(s, current.isCardio)}</span>
-                </li>
-              ))}
-          </ul>
-        </section>
-      )}
-
-      <section className="space-y-3">
-        <p className="text-[10px] uppercase tracking-[0.18em] text-faint">This session</p>
-        {rows.map((row, idx) => (
-          <SetRow
-            key={idx}
-            setNumber={idx + 1}
-            row={row}
-            isCardio={current.isCardio}
-            onChange={(patch) => updateRow(current.id, idx, patch)}
-            onRemove={rows.length > 1 ? () => removeRow(current.id, idx) : null}
-            onApplyToAll={
-              rows.length > 1 && !isRowEmpty(row, current.isCardio)
-                ? () => applyRowToAll(current.id, idx)
-                : null
-            }
-          />
-        ))}
-
-        <button
-          type="button"
-          onClick={() => addRow(current.id)}
-          className="w-full text-center text-xs uppercase tracking-[0.18em] text-muted hover:text-text transition-colors py-2"
-        >
-          + Add a set
-        </button>
-
-        {errorMsg && <p className="text-sm text-danger">{errorMsg}</p>}
-
-        <div className="flex gap-2 pt-2">
-          <Button
-            variant="dangerGhost"
-            className="flex-1"
-            onClick={() => setModal({ kind: 'pain', exerciseId: current.id, name: current.name })}
-          >
-            Report pain
-          </Button>
-          <Button
-            variant="ghost"
-            className="flex-1"
-            onClick={() => setModal({ kind: 'skip', exerciseId: current.id, name: current.name })}
-          >
-            Skip exercise
-          </Button>
-        </div>
-
-        <Button variant="cta" onClick={saveExercise}>
-          {current.logStatus === 'completed'
-            ? 'Save changes & next'
-            : 'Save sets & next'}
-        </Button>
-
-        <SessionFooter
-          onOpenEndSheet={() => setModal({ kind: 'end' })}
-          trailing={
-            completedCount === state.length - 1 && current.logStatus == null ? (
-              <span className="text-[10px] text-faint uppercase tracking-[0.18em]">
-                Last one
-              </span>
-            ) : undefined
+      <div className="mt-5 short:mt-4">
+        <ExerciseHeading
+          ex={current}
+          total={state.length}
+          pager={
+            <ExercisePager
+              currentIdx={currentIdx}
+              total={state.length}
+              onPrev={() => setCurrentIdx((i) => Math.max(0, i - 1))}
+              onNext={() => setCurrentIdx((i) => Math.min(state.length - 1, i + 1))}
+            />
           }
         />
+      </div>
+
+      <div className="mt-3 space-y-2 short:mt-2">
+        {/* One line, not a card: the rows below start from these numbers. */}
+        <LastTimeLine
+          prior={current.priorSets}
+          isCardio={current.isCardio}
+          trailing={current.selfNote ? null : selfNote}
+        />
+        <CoachNoteCard note={current.coachNote} />
+        {current.selfNote && selfNote}
+        {isDeload && <DeloadCard />}
+      </div>
+
+      <section className="mt-4 short:mt-3" aria-label="This session">
+        <SetGridHeader isCardio={current.isCardio} />
+        <div className="space-y-2">
+          {rows.map((row, idx) => (
+            <SetRow
+              key={idx}
+              setNumber={idx + 1}
+              row={row}
+              isCardio={current.isCardio}
+              onChange={(patch) => updateRow(current.id, idx, patch)}
+              onRemove={rows.length > 1 ? () => removeRow(current.id, idx) : null}
+              onApplyToAll={
+                rows.length > 1 && !isRowEmpty(row, current.isCardio)
+                  ? () => applyRowToAll(current.id, idx)
+                  : null
+              }
+            />
+          ))}
+        </div>
+        <div className="flex h-11 items-center">
+          <QuietAction onClick={() => addRow(current.id)}>+ Add a set</QuietAction>
+        </div>
       </section>
+
+      {errorMsg && <p className="text-sm text-danger">{errorMsg}</p>}
+
+      <button type="button" className="btn-glow mt-2 w-full" onClick={saveExercise}>
+        {current.logStatus === 'completed'
+          ? 'Save changes & next'
+          : isLastOpen
+            ? 'Save sets'
+            : 'Save sets & next'}
+      </button>
+
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 px-1">
+        <QuietAction
+          tone="danger"
+          onClick={() => setModal({ kind: 'pain', exerciseId: current.id, name: current.name })}
+        >
+          Report pain
+        </QuietAction>
+        <QuietAction onClick={() => setModal({ kind: 'skip', exerciseId: current.id, name: current.name })}>
+          Skip exercise
+        </QuietAction>
+      </div>
 
       {modal.kind === 'skip' && (
         <ReasonModal
@@ -457,6 +445,38 @@ export function WorkoutSessionAll({
   );
 }
 
+/**
+ * One grid for the column captions and every row, so "Weight / Reps / RIR"
+ * is said once above the rows instead of inside each one.
+ */
+const STRENGTH_COLS = 'grid grid-cols-[1rem_minmax(0,1fr)_2.5rem_3rem_2.75rem_3.5rem] items-center gap-1.5';
+const CARDIO_COLS = 'grid grid-cols-[1rem_minmax(0,1fr)_3.5rem] items-center gap-1.5';
+
+function SetGridHeader({ isCardio }: { isCardio: boolean }) {
+  if (isCardio) {
+    return (
+      <div className={`${CARDIO_COLS} mb-1.5`} aria-hidden="true">
+        <span />
+        <span className="lab">Minutes</span>
+        <span />
+      </div>
+    );
+  }
+  return (
+    <div className={`${STRENGTH_COLS} mb-1.5`} aria-hidden="true">
+      <span />
+      <span className="lab pl-1">Weight</span>
+      <span />
+      <span className="lab pl-1">Reps</span>
+      <span className="lab pl-1">RIR</span>
+      <span />
+    </div>
+  );
+}
+
+const FIELD =
+  'h-11 w-full min-w-0 rounded-xl border border-white/[0.07] bg-white/[0.04] px-2 text-base text-text tabular-nums focus:border-primary/60 focus:outline-none focus:ring-2 focus:ring-primary/20';
+
 function SetRow({
   setNumber,
   row,
@@ -473,126 +493,111 @@ function SetRow({
   onApplyToAll: (() => void) | null;
 }) {
   const weightId = useId();
-  // Padding with an equal negative margin: a 44px tall hit area, same look
-  // and layout. Reaches up more than down, clear of the captions below.
+  // Two small icon buttons, each 44px tall (the row's height) and 28px wide.
   const rowControls = (
-    <div className="flex items-center gap-3">
-      {onApplyToAll && (
+    <div className="flex items-center justify-end">
+      {onApplyToAll ? (
         <button
           type="button"
           onClick={onApplyToAll}
-          className="-mx-1.5 -mt-[19px] -mb-[10px] px-1.5 pt-[19px] pb-[10px] text-[10px] uppercase tracking-[0.14em] text-primary-hi hover:text-primary transition-colors"
+          className="flex h-11 w-7 items-center justify-center text-primary-hi hover:text-primary transition-colors"
+          aria-label={`Copy set ${setNumber} to every set`}
           title="Copy this set's numbers to every set"
         >
-          Apply to all
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M8 2.5v7M4.75 6.5 8 9.75l3.25-3.25M3 13.25h10" />
+          </svg>
         </button>
+      ) : (
+        <span className="w-7" />
       )}
-      {onRemove && (
+      {onRemove ? (
         <button
           type="button"
           onClick={onRemove}
-          className="-mx-1.5 -mt-[19px] -mb-[10px] px-1.5 pt-[19px] pb-[10px] text-[10px] text-faint hover:text-danger transition-colors"
+          className="flex h-11 w-7 items-center justify-center text-lg leading-none text-faint hover:text-danger transition-colors"
+          aria-label={`Remove set ${setNumber}`}
         >
-          Remove
+          ×
         </button>
+      ) : (
+        <span className="w-7" />
       )}
     </div>
   );
+  const label = <span className="num text-sm text-muted">{setNumber}</span>;
   if (isCardio) {
     return (
-      <div className="rounded-2xl border border-border bg-surface/40 px-3 py-3">
-        <div className="flex items-center justify-between mb-2">
-          <p className="text-[10px] uppercase tracking-[0.18em] text-faint">Set {setNumber}</p>
-          {rowControls}
-        </div>
-        <label className="block">
-          <span className="text-xs text-muted">Minutes</span>
-          <input
-            type="number"
-            inputMode="numeric"
-            value={row.cardioMin}
-            onChange={(e) => onChange({ cardioMin: e.target.value })}
-            className="mt-1 w-full px-3 py-2 rounded-xl bg-surface border border-border focus:outline-none focus:border-primary/60 focus:ring-2 focus:ring-primary/20 text-base"
-          />
-        </label>
+      <div className={CARDIO_COLS}>
+        {label}
+        <input
+          type="number"
+          inputMode="numeric"
+          aria-label={`Set ${setNumber} minutes`}
+          value={row.cardioMin}
+          onChange={(e) => onChange({ cardioMin: e.target.value })}
+          className={FIELD}
+        />
+        {rowControls}
       </div>
     );
   }
+  const negative = row.weight.trim().startsWith('-');
   return (
-    <div className="rounded-2xl border border-border bg-surface/40 px-3 py-3">
-      <div className="flex items-center justify-between mb-2">
-        <p className="text-[10px] uppercase tracking-[0.18em] text-faint">Set {setNumber}</p>
-        {rowControls}
-      </div>
-      <div className="grid grid-cols-12 gap-2 items-end">
-        {/* A div, not a <label>: a label wrapping the ± button "clicks" it
-            when the caption is tapped, flipping the weight negative. */}
-        <div className="col-span-5">
-          <label htmlFor={weightId} className="text-[10px] uppercase tracking-wider text-faint">
-            Weight
-          </label>
-          <div className="mt-1 flex gap-1.5">
-            <button
-              type="button"
-              onClick={() => onChange({ weight: toggleWeightSign(row.weight) })}
-              aria-label="Toggle negative weight"
-              title="Negative for counterweighted machines (e.g. pendulum)"
-              className={`shrink-0 w-9 rounded-xl border text-lg leading-none transition-colors ${
-                row.weight.trim().startsWith('-')
-                  ? 'bg-primary/15 text-primary-hi border-primary/40'
-                  : 'bg-surface text-muted border-border hover:text-text'
-              }`}
-            >
-              ±
-            </button>
-            <input
-              id={weightId}
-              type="text"
-              inputMode="decimal"
-              value={row.weight}
-              onChange={(e) => onChange({ weight: e.target.value })}
-              className="w-full px-2 py-2 rounded-xl bg-surface border border-border focus:outline-none focus:border-primary/60 focus:ring-2 focus:ring-primary/20 text-base tabular-nums"
-            />
-          </div>
-        </div>
-        <div className="col-span-2 flex flex-col">
-          <span className="text-[10px] uppercase tracking-wider text-faint">Unit</span>
-          <div className="mt-1 inline-flex rounded-xl border border-border bg-surface overflow-hidden">
-            {(['kg', 'lb'] as const).map((u) => (
-              <button
-                key={u}
-                type="button"
-                onClick={() => onChange({ unit: u })}
-                className={`flex-1 px-1 py-2 text-xs font-medium ${
-                  row.unit === u ? 'bg-primary/15 text-primary-hi' : 'text-muted'
-                }`}
-              >
-                {u}
-              </button>
-            ))}
-          </div>
-        </div>
-        <label className="col-span-2">
-          <span className="text-[10px] uppercase tracking-wider text-faint">Reps</span>
-          <input
-            type="number"
-            inputMode="numeric"
-            value={row.reps}
-            onChange={(e) => onChange({ reps: e.target.value })}
-            className="mt-1 w-full px-2 py-2 rounded-xl bg-surface border border-border focus:outline-none focus:border-primary/60 focus:ring-2 focus:ring-primary/20 text-base tabular-nums"
-          />
+    <div className={STRENGTH_COLS}>
+      {label}
+      {/* ± inside the weight box: the iPhone decimal pad has no minus key. */}
+      <div className="flex h-11 min-w-0 items-center rounded-xl border border-white/[0.07] bg-white/[0.04] focus-within:border-primary/60 focus-within:ring-2 focus-within:ring-primary/20">
+        <button
+          type="button"
+          onClick={() => onChange({ weight: toggleWeightSign(row.weight) })}
+          aria-label="Toggle negative weight"
+          aria-pressed={negative}
+          title="Negative for counterweighted machines (e.g. pendulum)"
+          className={`h-11 w-7 shrink-0 text-base leading-none transition-colors ${
+            negative ? 'text-primary-hi' : 'text-faint hover:text-text'
+          }`}
+        >
+          ±
+        </button>
+        <label htmlFor={weightId} className="sr-only">
+          Set {setNumber} weight
         </label>
-        <label className="col-span-3">
-          <span className="text-[10px] uppercase tracking-wider text-faint">RIR</span>
-          <input
-            type="number"
-            inputMode="numeric"
-            value={row.rir}
-            onChange={(e) => onChange({ rir: e.target.value })}
-            className="mt-1 w-full px-2 py-2 rounded-xl bg-surface border border-border focus:outline-none focus:border-primary/60 focus:ring-2 focus:ring-primary/20 text-base tabular-nums"
-          />
-        </label>
+        <input
+          id={weightId}
+          type="text"
+          inputMode="decimal"
+          value={row.weight}
+          onChange={(e) => onChange({ weight: e.target.value })}
+          className="h-full w-full min-w-0 bg-transparent pr-2 text-base text-text tabular-nums focus:outline-none"
+        />
       </div>
+      {/* Tap to switch, like the voice review's unit. */}
+      <button
+        type="button"
+        onClick={() => onChange({ unit: row.unit === 'kg' ? 'lb' : 'kg' })}
+        aria-label={`Set ${setNumber} unit ${row.unit}, tap to switch`}
+        className="h-11 rounded-xl text-sm font-medium text-primary-hi hover:bg-white/[0.04] transition-colors"
+      >
+        {row.unit}
+      </button>
+      <input
+        type="number"
+        inputMode="numeric"
+        aria-label={`Set ${setNumber} reps`}
+        value={row.reps}
+        onChange={(e) => onChange({ reps: e.target.value })}
+        className={FIELD}
+      />
+      <input
+        type="number"
+        inputMode="numeric"
+        aria-label={`Set ${setNumber} RIR`}
+        value={row.rir}
+        onChange={(e) => onChange({ rir: e.target.value })}
+        className={FIELD}
+      />
+      {rowControls}
     </div>
   );
 }

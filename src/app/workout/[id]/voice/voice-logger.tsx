@@ -11,7 +11,16 @@
  * limits): the local parser runs right here on the phone ("simple mode").
  * The sets still log through the offline queue and sync later.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent,
+  type ReactNode,
+} from 'react';
 
 import { useScrollLock } from '@/components/ui/use-scroll-lock';
 import { HOLD_THRESHOLD_MS, MAX_TRANSCRIPT_CHARS } from '@/lib/voice/config';
@@ -123,6 +132,8 @@ export function VoiceLogger({
   currentSetNumber,
   defaultUnit,
   onCommit,
+  dockStart,
+  dockEnd,
 }: {
   workoutId: string;
   exercises: VoiceExercise[];
@@ -130,6 +141,9 @@ export function VoiceLogger({
   currentSetNumber: number;
   defaultUnit: Unit;
   onCommit: (draft: VoiceDraft, record: VoiceRecord) => void;
+  /** Quiet actions either side of the floating mic (pain, skip). */
+  dockStart?: ReactNode;
+  dockEnd?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [phase, setPhase] = useState<Phase>('listening');
@@ -368,18 +382,23 @@ export function VoiceLogger({
       className="pointer-events-none fixed inset-x-0 bottom-0 z-30 h-[calc(env(safe-area-inset-bottom)+7rem)] bg-gradient-to-t from-bg via-bg/85 to-transparent short:h-[calc(env(safe-area-inset-bottom)+5rem)]"
     />
     {/* On short screens (iPhone SE) the mic drops its label and sits a bit
-        smaller and lower, so it clears the Log button without scrolling. */}
+        smaller and lower, so it clears the Log button without scrolling.
+        The screen's quiet actions (pain, skip) sit either side of it. */}
     <div className="pointer-events-none fixed inset-x-0 bottom-[max(1.25rem,calc(env(safe-area-inset-bottom)+0.75rem))] z-40 flex flex-col items-center gap-2 short:bottom-[max(0.75rem,calc(env(safe-area-inset-bottom)+0.5rem))] short:gap-0 select-none [-webkit-touch-callout:none]">
-      <div className="short:-mt-3 short:origin-bottom short:scale-[0.8125]">
-        <MicButton
-          size={64}
-          live={listening}
-          disabledSpeech={capture.supported === false}
-          // A quick second tap on "Log N sets" lands on this mic as it
-          // reappears: ignore presses right after the sheet closes.
-          onStart={() => (Date.now() - closedAtRef.current < REOPEN_GUARD_MS ? false : beginListening(false))}
-          onStop={capture.stop}
-        />
+      <div className="mx-auto grid w-full max-w-md grid-cols-[1fr_auto_1fr] items-center gap-3 px-6">
+        <div className="justify-self-start">{dockStart}</div>
+        <div className="short:-mt-3 short:origin-bottom short:scale-[0.8125]">
+          <MicButton
+            size={64}
+            live={listening}
+            disabledSpeech={capture.supported === false}
+            // A quick second tap on "Log N sets" lands on this mic as it
+            // reappears: ignore presses right after the sheet closes.
+            onStart={() => (Date.now() - closedAtRef.current < REOPEN_GUARD_MS ? false : beginListening(false))}
+            onStop={capture.stop}
+          />
+        </div>
+        <div className="justify-self-end">{dockEnd}</div>
       </div>
       <span className="lab pointer-events-none short:hidden">
         {capture.supported === false ? 'Type your sets' : 'Tap or hold to talk'}
@@ -417,7 +436,7 @@ export function VoiceLogger({
             'min(88dvh, calc(100dvh - max(0.625rem, env(safe-area-inset-bottom)) - max(0.625rem, env(safe-area-inset-top)) - 0.5rem))',
         }}
       >
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-[22px] pt-6 pb-4">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pt-6 pb-4 short:pt-5">
           <SheetHeader
             phase={phase}
             name={current?.name ?? ''}
@@ -430,19 +449,22 @@ export function VoiceLogger({
               text={phase === 'listening' ? capture.text : heard}
               placeholder={phase === 'listening' ? 'Say it like: 72.5 for 7, then 7, then 6' : ''}
               dim={phase === 'thinking'}
+              // Once the words are read, the sets matter more: long
+              // transcripts fold to a few lines (tap to read them all).
+              clamp={phase === 'review' || phase === 'text'}
             />
           )}
 
-          {message && <p className="mt-4 text-sm text-warn">{message}</p>}
+          {message && <p className="mt-3 text-sm text-warn">{message}</p>}
 
           {phase === 'listening' && (
-            <div className="mt-8">
+            <div className="mt-6">
               <Waveform analyser={capture.analyser} active />
               {/* The floating mic is hidden under the sheet, so a tap-to-talk
                   turn needs its own stop: this mic, live, stops and reads.
                   Hold-to-talk still ends on release (the press that opened
                   the sheet listens for it on the window). */}
-              <div className="mt-4 flex flex-col items-center gap-2">
+              <div className="mt-3 flex flex-col items-center gap-2">
                 <MicButton size={56} live={listening} onStart={() => false} onStop={capture.stop} label="Stop and read it" />
                 <p className="lab text-center">
                   {capture.status === 'stopping' ? 'Got it' : 'Release, or tap the mic when done'}
@@ -452,7 +474,7 @@ export function VoiceLogger({
           )}
 
           {phase === 'thinking' && (
-            <p className="lab mt-6 animate-soft-pulse text-primary-hi">Understanding</p>
+            <p className="lab mt-4 animate-soft-pulse text-primary-hi">Understanding</p>
           )}
 
           {phase === 'review' && draft && (
@@ -469,17 +491,13 @@ export function VoiceLogger({
             />
           )}
 
-          {phase === 'text' && (
-            <p className="mt-2 text-sm text-muted">
-              {capture.supported === false
-                ? "Voice isn't available here. Type what you did and I'll fill in the sets."
-                : 'Type what you did and I will fill in the sets.'}
-            </p>
+          {phase === 'text' && capture.supported === false && !message && (
+            <p className="mt-3 text-sm text-muted">Voice isn&apos;t available here. Type it instead.</p>
           )}
 
           {(phase === 'review' || phase === 'text') && (
             <form
-              className="mt-5 flex items-center gap-2"
+              className="mt-4 flex items-center gap-2 short:mt-3"
               onSubmit={(e) => {
                 e.preventDefault();
                 submitTyped();
@@ -512,19 +530,29 @@ export function VoiceLogger({
 
         {/* The sheet itself already sits above the home indicator, so the
             footer needs no extra inset. shrink-0 keeps Cancel/Log on screen
-            however long the draft gets; only the body above scrolls. */}
-        <div className="flex shrink-0 gap-2.5 border-t border-white/[0.06] px-[22px] pt-4 pb-5">
-          <button type="button" onClick={close} className="btn-glass h-[54px] flex-[0.6] text-base">
-            Cancel
-          </button>
+            however long the draft gets; only the body above scrolls. One
+            green button; Cancel is quiet text (44px+ tall). Nothing to log
+            before there is a draft, so the button only comes with the sets. */}
+        <div className="flex shrink-0 items-center gap-3 border-t border-white/[0.06] px-6 pt-3 pb-4">
           <button
             type="button"
-            onClick={confirm}
-            disabled={phase !== 'review' || !draft || unconfirmed > 0 || (loggable === 0 && extras === 0)}
-            className="btn-glow flex-1"
+            onClick={close}
+            className={`h-[54px] px-3 text-base font-semibold text-muted hover:text-text transition-colors ${
+              phase === 'review' ? '-ml-3' : 'w-full'
+            }`}
           >
-            {confirmLabel}
+            Cancel
           </button>
+          {phase === 'review' && (
+            <button
+              type="button"
+              onClick={confirm}
+              disabled={phase !== 'review' || !draft || unconfirmed > 0 || (loggable === 0 && extras === 0)}
+              className="btn-glow flex-1"
+            >
+              {confirmLabel}
+            </button>
+          )}
         </div>
       </section>
     </>
@@ -555,33 +583,60 @@ function SheetHeader({
     );
   }
   const title = phase === 'thinking' ? 'One moment' : phase === 'text' ? `Type it · ${name}` : `Here's what I heard`;
-  if (!simpleMode) return <p className="lab">{title}</p>;
-  // Spelled out, not a hover tooltip: phones cannot hover.
   return (
     <div>
       {/* Wraps as whole labels on narrow phones instead of breaking each in two. */}
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <p className="lab whitespace-nowrap">{title}</p>
-        <span className="lab whitespace-nowrap text-muted">
-          {simpleMode === 'offline' ? 'Offline: simple mode' : 'Simple mode'}
-        </span>
+        {/* The privacy fact, once, where the words are shown. */}
+        {phase === 'review' && <span className="lab whitespace-nowrap text-faint/80">Coach sees this</span>}
       </div>
-      <p className="mt-1.5 text-xs text-muted">
-        {simpleMode === 'offline'
-          ? "No signal, so I used a simpler reader. Check the numbers. Your sets save when you're back online."
-          : 'I used a simpler reader this time. Check the numbers before you log.'}
-      </p>
+      {/* Spelled out, not a hover tooltip: phones cannot hover. */}
+      {simpleMode && (
+        <p className="mt-2 text-xs text-muted">
+          <span className="font-semibold text-text">{simpleMode === 'offline' ? 'Offline. ' : 'Simple mode. '}</span>
+          {simpleMode === 'offline'
+            ? "Check the numbers; they save when you're back online."
+            : 'Check the numbers before you log.'}
+        </p>
+      )}
     </div>
   );
 }
 
-function Transcript({ text, placeholder, dim }: { text: string; placeholder: string; dim: boolean }) {
+function Transcript({
+  text,
+  placeholder,
+  dim,
+  clamp,
+}: {
+  text: string;
+  placeholder: string;
+  dim: boolean;
+  /** Fold to a few lines with a fade; a tap shows it all. */
+  clamp: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [overflows, setOverflows] = useState(false);
+  const ref = useRef<HTMLParagraphElement>(null);
+  const folded = clamp && !expanded;
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !folded) return;
+    setOverflows(el.scrollHeight - el.clientHeight > 2);
+  }, [text, folded]);
+
   if (!text) {
     return <p className="serif mt-4 text-[26px] leading-[1.2] text-faint">{placeholder}</p>;
   }
-  return (
+  const fade = folded && overflows ? 'linear-gradient(to bottom, #000 calc(100% - 1.3em), transparent)' : undefined;
+  const body = (
     <p
-      className={`serif mt-4 text-[30px] leading-[1.18] text-text transition-opacity ${dim ? 'opacity-60' : ''}`}
+      ref={ref}
+      className={`serif mt-4 text-[30px] leading-[1.18] text-text transition-opacity ${dim ? 'opacity-60' : ''} ${
+        folded ? 'line-clamp-3 short:line-clamp-2' : ''
+      }`}
+      style={fade ? { maskImage: fade, WebkitMaskImage: fade } : undefined}
       aria-live="polite"
     >
       “
@@ -597,6 +652,47 @@ function Transcript({ text, placeholder, dim }: { text: string; placeholder: str
       ”
     </p>
   );
+  if (!clamp || (!overflows && !expanded)) return body;
+  return (
+    <button
+      type="button"
+      onClick={() => setExpanded((v) => !v)}
+      aria-expanded={expanded}
+      aria-label={expanded ? 'Fold what I heard' : 'Show all of what I heard'}
+      className="block w-full text-left"
+    >
+      {body}
+    </button>
+  );
+}
+
+/**
+ * One line for a check that every flagged row of an exercise shares
+ * ("All 3 are far from last time (190 kg). Check before logging."), so the
+ * same amber reason is not printed under each row. Null when rows differ.
+ */
+function sharedCheck(
+  sets: DraftSet[],
+  flags: Map<string, PlausibilityFlag>,
+  isCardio: boolean,
+): { text: string; keys: Set<string> } | null {
+  const flagged = sets.filter((s) => !rowProblem(s, isCardio) && flags.has(rowKey(s)));
+  if (flagged.length < 2) return null;
+  const reason = flags.get(rowKey(flagged[0]))!.reason;
+  if (!flagged.every((s) => flags.get(rowKey(s))!.reason === reason)) return null;
+  const nums = flagged.map((s) => s.setNumber);
+  const who =
+    flagged.length === sets.length
+      ? flagged.length === 2
+        ? 'Both'
+        : `All ${flagged.length}`
+      : `Sets ${nums.slice(0, -1).join(', ')} and ${nums[nums.length - 1]}`;
+  const detail = reason.replace(/^Check:\s*/, '');
+  const far = detail.match(/^(last time|earlier today) (.+)$/);
+  return {
+    text: far ? `${who} are far from ${far[1]} (${far[2]}). Check before logging.` : `${who}: ${detail}`,
+    keys: new Set(flagged.map(rowKey)),
+  };
 }
 
 function DraftView({
@@ -627,92 +723,106 @@ function DraftView({
   const nameOf = (id: string | null) => exercises.find((e) => e.id === id)?.name ?? '';
   const nothing =
     groups.length === 0 && draft.skips.length === 0 && draft.pains.length === 0 && draft.questions.length === 0;
+  const notes = draft.skips.length + draft.pains.length + draft.questions.length;
 
   return (
-    <div className="mt-6">
-      {groups.map(({ ex, sets }) => (
-        <div key={ex.id} className="mb-2">
-          {showNames && <p className="lab mb-1 mt-3 text-text">{ex.name}</p>}
-          {sets.map((s, i) => (
-            <div key={`${s.exerciseId}:${s.setNumber}`}>
-              {i > 0 && <div className="hairline" />}
-              <DraftRow
-                row={s}
-                isCardio={ex.isCardio}
-                replaces={ex.sets.find((x) => x.setNumber === s.setNumber) ?? null}
-                flag={flags.get(rowKey(s)) ?? null}
-                onConfirm={() => onConfirmRow(s)}
-                onPatch={(p) => onPatch(`${s.exerciseId}:${s.setNumber}`, p)}
-                onRemove={() => onRemove(`${s.exerciseId}:${s.setNumber}`)}
-              />
-            </div>
+    <div className="mt-4">
+      {groups.map(({ ex, sets }) => {
+        const shared = sharedCheck(sets, flags, ex.isCardio);
+        return (
+          <div key={ex.id} className="mt-3 first:mt-0">
+            {showNames && <p className="lab mb-1 text-text">{ex.name}</p>}
+            {shared && <p className="mb-1 text-[13px] font-semibold leading-snug text-warn">{shared.text}</p>}
+            {sets.map((s, i) => (
+              <div key={`${s.exerciseId}:${s.setNumber}`}>
+                {i > 0 && <div className="hairline" />}
+                <DraftRow
+                  row={s}
+                  isCardio={ex.isCardio}
+                  replaces={ex.sets.find((x) => x.setNumber === s.setNumber) ?? null}
+                  flag={flags.get(rowKey(s)) ?? null}
+                  reasonShown={shared?.keys.has(rowKey(s)) ?? false}
+                  onConfirm={() => onConfirmRow(s)}
+                  onPatch={(p) => onPatch(`${s.exerciseId}:${s.setNumber}`, p)}
+                  onRemove={() => onRemove(`${s.exerciseId}:${s.setNumber}`)}
+                />
+              </div>
+            ))}
+          </div>
+        );
+      })}
+
+      {notes > 0 && (
+        <div className={`space-y-1 ${groups.length ? 'mt-3 border-t border-white/[0.06] pt-2' : ''}`}>
+          {draft.skips.map((s) => (
+            <NoteRow
+              key={`skip-${s.exerciseId}`}
+              mark="–"
+              tone="muted"
+              title={`Skip ${nameOf(s.exerciseId)}`}
+              detail={s.reason}
+              onRemove={() => onRemoveSkip(s.exerciseId)}
+            />
+          ))}
+          {draft.pains.map((p, i) => (
+            <NoteRow
+              key={`pain-${i}`}
+              mark="!"
+              tone="warn"
+              title={`Pain${showNames ? ` · ${nameOf(p.exerciseId)}` : ''}${p.setNumber ? ` · set ${p.setNumber}` : ''}`}
+              detail={p.note}
+              onRemove={() => onRemovePain(i)}
+            />
+          ))}
+          {draft.questions.map((q, i) => (
+            <NoteRow key={`q-${i}`} mark="?" tone="warn" title="" detail={q.text} />
           ))}
         </div>
-      ))}
-
-      {draft.skips.map((s) => (
-        <ActionRow
-          key={`skip-${s.exerciseId}`}
-          tone="muted"
-          title={`Skip ${nameOf(s.exerciseId)}`}
-          detail={s.reason}
-          onRemove={() => onRemoveSkip(s.exerciseId)}
-        />
-      ))}
-      {draft.pains.map((p, i) => (
-        <ActionRow
-          key={`pain-${i}`}
-          tone="warn"
-          title={`Pain · ${nameOf(p.exerciseId)}${p.setNumber ? ` set ${p.setNumber}` : ''}`}
-          detail={`${p.note}. Your coach will see this.`}
-          onRemove={() => onRemovePain(i)}
-        />
-      ))}
-      {draft.questions.map((q, i) => (
-        <div key={`q-${i}`} className="mt-3 flex items-start gap-3 rounded-[14px] border border-warn/30 bg-warn/[0.07] px-3.5 py-3">
-          <span className="num flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full bg-warn/20 text-xs text-warn">
-            ?
-          </span>
-          <p className="text-sm leading-snug text-text">{q.text}</p>
-        </div>
-      ))}
+      )}
       {nothing && <p className="text-sm text-muted">Nothing to log from that. Try again or type it.</p>}
-      {groups.length > 0 && <p className="lab mt-5 text-center">Not saved yet · tap a number to fix it</p>}
-      {!nothing && <p className="mt-2 text-center text-xs text-muted">Your coach sees what you said.</p>}
     </div>
   );
 }
 
-function ActionRow({
+/** A skip, a pain flag or a question: one compact row, mark + words (+ Remove). */
+function NoteRow({
+  mark,
   title,
   detail,
   tone,
   onRemove,
 }: {
+  mark: string;
   title: string;
   detail: string;
   tone: 'warn' | 'muted';
-  onRemove: () => void;
+  onRemove?: () => void;
 }) {
   return (
-    <div
-      className={`mt-3 flex items-start gap-3 rounded-[14px] border px-3.5 py-3 ${
-        tone === 'warn' ? 'border-warn/30 bg-warn/[0.07]' : 'border-white/[0.07] bg-white/[0.03]'
-      }`}
-    >
-      <div className="min-w-0 flex-1">
-        <p className={`text-sm font-semibold ${tone === 'warn' ? 'text-warn' : 'text-text'}`}>{title}</p>
-        <p className="mt-0.5 text-sm text-muted">{detail}</p>
-      </div>
-      {/* before: inset = a 44px tall hit area, same look. */}
-      <button
-        type="button"
-        onClick={onRemove}
-        className="lab relative px-2 py-1 hover:text-text before:absolute before:-inset-x-1 before:-inset-y-3"
-        aria-label={`Remove: ${title}`}
+    <div className="flex min-h-11 items-center gap-3">
+      <span
+        className={`num flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full text-xs ${
+          tone === 'warn' ? 'bg-warn/20 text-warn' : 'bg-white/[0.08] text-muted'
+        }`}
+        aria-hidden="true"
       >
-        Remove
-      </button>
+        {mark}
+      </span>
+      <p className="min-w-0 flex-1 text-sm leading-snug line-clamp-2">
+        {title && <span className={`font-semibold ${tone === 'warn' ? 'text-warn' : 'text-text'}`}>{title}: </span>}
+        <span className={title ? 'text-muted' : 'text-text'}>{detail}</span>
+      </p>
+      {onRemove && (
+        // before: inset = a 44px tall hit area, same look.
+        <button
+          type="button"
+          onClick={onRemove}
+          className="lab relative px-1 py-1 hover:text-text before:absolute before:-inset-x-2 before:-inset-y-3"
+          aria-label={`Remove: ${title}`}
+        >
+          Remove
+        </button>
+      )}
     </div>
   );
 }
@@ -723,6 +833,7 @@ function DraftRow({
   isCardio,
   replaces,
   flag,
+  reasonShown,
   onConfirm,
   onPatch,
   onRemove,
@@ -732,6 +843,8 @@ function DraftRow({
   replaces: LoggedSet | null;
   /** An unconfirmed plausibility flag: amber, needs a tap before logging. */
   flag: PlausibilityFlag | null;
+  /** The flag's reason is already said once above the rows. */
+  reasonShown: boolean;
   onConfirm: () => void;
   onPatch: (p: Partial<DraftSet>) => void;
   onRemove: () => void;
@@ -739,8 +852,8 @@ function DraftRow({
   const problem = rowProblem(row, isCardio);
   const check = problem ? null : flag;
   return (
-    <div className={check ? '-mx-2.5 my-1 rounded-[14px] border border-warn/30 bg-warn/[0.07] px-2.5 py-3' : 'py-3'}>
-      <div className="flex items-center gap-3">
+    <div className="py-2">
+      <div className="flex min-h-7 items-center gap-3">
         <span className="lab w-11 shrink-0 text-text">Set {row.setNumber}</span>
         <div className="num flex min-w-0 flex-1 items-baseline gap-1 text-[19px]">
           {isCardio ? (
@@ -807,7 +920,7 @@ function DraftRow({
       {/* Problems and checks read as a line under the row: a chip in the
           row does not fit next to the numbers on a 375px phone. */}
       {problem && <p className="mt-1 pl-14 text-xs font-semibold text-warn">{problem}</p>}
-      {check && <p className="mt-1 pl-14 text-xs font-semibold text-warn">{check.reason}</p>}
+      {check && !reasonShown && <p className="mt-1 pl-14 text-xs font-semibold text-warn">{check.reason}</p>}
       {(row.note || replaces) && (
         <p className="mt-1 pl-14 text-xs text-muted">
           {replaces && (

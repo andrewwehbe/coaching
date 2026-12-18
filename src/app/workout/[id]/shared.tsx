@@ -13,6 +13,7 @@ import { useRouter } from 'next/navigation';
 import {
   useEffect,
   useState,
+  type ButtonHTMLAttributes,
   type Dispatch,
   type ReactNode,
   type SetStateAction,
@@ -372,118 +373,216 @@ export function SessionChrome({
   dayLabel,
   completedCount,
   total,
-  currentIdx,
-  onPrev,
-  onNext,
+  onEnd,
   online,
   pending,
 }: {
   dayLabel: string;
   completedCount: number;
   total: number;
-  currentIdx: number;
-  onPrev: () => void;
-  onNext: () => void;
+  /** Opens the end-session sheet (finish early or cancel). */
+  onEnd: () => void;
   online: boolean;
   pending: number;
 }) {
   const home = useWorkoutHome();
+  // One quiet row (where you came from, the way out) over the progress
+  // bar. Prev/Next sit with the exercise label ("Exercise 2 of 8  ‹ ›").
   return (
     <>
-      <header className="flex items-center justify-between mb-4 short:mb-3">
-        <Link href={home.href} className="text-sm text-muted hover:text-text transition-colors">
+      <header className="flex h-11 items-center justify-between">
+        <Link href={home.href} className="-ml-2 flex h-11 items-center px-2 text-sm text-muted hover:text-text transition-colors">
           ← {dayLabel}
         </Link>
-        <span className="lab tabular-nums text-text" aria-label={`${completedCount} of ${total} exercises done`}>
-          {completedCount} / {total}
-        </span>
+        <button
+          type="button"
+          onClick={onEnd}
+          className="-mr-2 h-11 px-2 text-sm text-faint hover:text-text transition-colors"
+        >
+          End session
+        </button>
       </header>
-
-      <div className="mb-4 short:mb-3 flex items-center gap-3">
-        <div className="h-1 flex-1 rounded-full bg-white/[0.07]">
-          <div
-            className="h-full rounded-full bg-primary shadow-[0_0_12px_rgba(34,197,94,0.6)] transition-all duration-500"
-            style={{ width: `${total ? (completedCount / total) * 100 : 0}%` }}
-          />
-        </div>
+      <div
+        className="mt-1 h-1 rounded-full bg-white/[0.07]"
+        role="progressbar"
+        aria-label={`${completedCount} of ${total} exercises done`}
+        aria-valuemin={0}
+        aria-valuemax={total}
+        aria-valuenow={completedCount}
+      >
+        <div
+          className="h-full rounded-full bg-primary shadow-[0_0_12px_rgba(34,197,94,0.6)] transition-all duration-500"
+          style={{ width: `${total ? (completedCount / total) * 100 : 0}%` }}
+        />
       </div>
-
-      <nav className="flex items-center justify-between gap-2 mb-2">
-        <button
-          type="button"
-          onClick={onPrev}
-          disabled={currentIdx === 0}
-          className="btn-glass flex-1 h-10 text-sm font-medium text-muted hover:text-text disabled:cursor-not-allowed"
-        >
-          ← Prev
-        </button>
-        <span className="lab tabular-nums px-2">
-          {currentIdx + 1} of {total}
-        </span>
-        <button
-          type="button"
-          onClick={onNext}
-          disabled={currentIdx >= total - 1}
-          className="btn-glass flex-1 h-10 text-sm font-medium text-muted hover:text-text disabled:cursor-not-allowed"
-        >
-          Next →
-        </button>
-      </nav>
-
-      <OfflineBanner online={online} pending={pending} />
-      <div className="mb-5 short:mb-3" />
+      <div className="mt-4 empty:hidden">
+        <OfflineBanner online={online} pending={pending} />
+      </div>
     </>
   );
 }
 
+/** Prev/next exercise: two chevrons, each a 44px square, drawn small. */
+export function ExercisePager({
+  currentIdx,
+  total,
+  onPrev,
+  onNext,
+}: {
+  currentIdx: number;
+  total: number;
+  onPrev: () => void;
+  onNext: () => void;
+}) {
+  const chevron = (d: string) => (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  );
+  const cls =
+    'flex h-11 w-11 items-center justify-center rounded-full text-muted hover:text-text disabled:opacity-30 disabled:cursor-not-allowed transition-colors';
+  return (
+    <nav className="-my-3 -mr-3 flex items-center" aria-label="Exercises">
+      <button type="button" onClick={onPrev} disabled={currentIdx === 0} className={cls} aria-label="Previous exercise">
+        {chevron('M10 3.5 5.5 8l4.5 4.5')}
+      </button>
+      <button type="button" onClick={onNext} disabled={currentIdx >= total - 1} className={cls} aria-label="Next exercise">
+        {chevron('M6 3.5 10.5 8 6 12.5')}
+      </button>
+    </nav>
+  );
+}
+
+/** A quiet left-ruled line: "COACH  Feet low on the plate…". */
 export function CoachNoteCard({ note }: { note: string | null }) {
   if (!note) return null;
   return (
-    <div className="coach-quote mb-5">
-      <p className="lab text-accent">From your coach</p>
-      <p className="mt-1.5 text-sm leading-relaxed text-[#d9dcd6]">{note}</p>
-    </div>
+    <p className="coach-quote text-sm leading-snug text-[#d9dcd6]">
+      <span className="lab mr-2 text-accent">Coach</span>
+      {note}
+    </p>
   );
 }
 
-export function DeloadCard({ className = 'mt-4' }: { className?: string }) {
+export function DeloadCard() {
   return (
-    <div className={`${className} rounded-2xl border border-accent/40 bg-accent/8 px-4 py-3 text-sm`}>
-      <p className="text-xs uppercase tracking-[0.18em] text-accent mb-1 font-medium">
-        Deload week
-      </p>
-      <p className="text-text">
-        Drop ~25% off your usual load. Keep the prescribed reps, but stop
-        ~3 reps shy of failure on every set. Don&rsquo;t chase a PR today.
-      </p>
-    </div>
+    <p className="coach-quote text-sm leading-snug text-text">
+      <span className="lab mr-2 text-accent">Deload</span>
+      Drop about 25%, keep the reps, stop 3 short of failure.
+    </p>
   );
 }
 
-export function ExerciseHeading({ ex, done }: { ex: ExerciseCore; done?: boolean }) {
+export function ExerciseHeading({
+  ex,
+  done,
+  total,
+  pager,
+}: {
+  ex: ExerciseCore;
+  done?: boolean;
+  /** Exercises in the session: the label reads "Exercise 2 of 8". */
+  total?: number;
+  /** Prev/next, at the end of the label row. */
+  pager?: ReactNode;
+}) {
   // `done` lets the set logger count sets: the server marks an exercise
   // 'completed' on its first set, which is not "done" at set 2 of 3.
   const isDone = done ?? ex.logStatus === 'completed';
+  const status =
+    ex.logStatus === 'skipped'
+      ? { text: 'skipped', tone: 'text-muted' }
+      : ex.logStatus === 'pain'
+        ? { text: 'pain reported', tone: 'text-warn' }
+        : ex.painReportedAndContinuing
+          ? { text: 'pain reported · go carefully', tone: 'text-warn' }
+          : isDone
+            ? { text: 'done', tone: 'text-primary-hi' }
+            : null;
   return (
     <>
-      <p className="lab mb-2">
-        Exercise {ex.position}
-        {isDone && ex.logStatus !== 'skipped' && ex.logStatus !== 'pain' && (
-          <span className="ml-2 text-primary-hi normal-case tracking-normal">· done</span>
-        )}
-        {ex.logStatus === 'skipped' && (
-          <span className="ml-2 text-muted normal-case tracking-normal">· skipped</span>
-        )}
-        {ex.logStatus === 'pain' && (
-          <span className="ml-2 text-warn normal-case tracking-normal">· pain reported</span>
-        )}
-        {ex.painReportedAndContinuing && ex.logStatus !== 'pain' && (
-          <span className="ml-2 text-warn normal-case tracking-normal">· pain reported · go carefully</span>
-        )}
-      </p>
-      <h1 className="serif text-[38px] short:text-[32px] leading-[1.05] mb-2.5 short:mb-1.5">{ex.name}</h1>
-      <p className="text-sm text-muted mb-5 short:mb-3">{ex.prescriptionRaw ?? '—'}</p>
+      <div className="flex items-center gap-3">
+        <p className="flex min-w-0 flex-wrap items-baseline gap-x-2.5">
+          <span className="lab">
+            Exercise {ex.position}
+            {total ? ` of ${total}` : ''}
+          </span>
+          {ex.prescriptionRaw && <span className="text-sm text-muted">{ex.prescriptionRaw}</span>}
+          {status && <span className={`text-sm ${status.tone}`}>· {status.text}</span>}
+        </p>
+        {pager && <div className="ml-auto shrink-0">{pager}</div>}
+      </div>
+      <h1 className="serif mt-2 text-[38px] short:text-[32px] leading-[1.05]">{ex.name}</h1>
     </>
+  );
+}
+
+/** "70 kg × 7 · 7 · 6", or per-set pairs when the weight changed. */
+export function lastTimeText(prior: LoggedSet[], isCardio: boolean): string | null {
+  if (prior.length === 0) return null;
+  const f = (n: number | null) =>
+    n == null ? '?' : Number.isInteger(n) ? String(n) : String(Number(n.toFixed(2)));
+  const sets = [...prior].sort((a, b) => a.setNumber - b.setNumber);
+  if (isCardio) return sets.map((s) => `${s.cardioMinutes ?? '?'} min`).join(' · ');
+  const sameWeight = sets.every((s) => s.weight === sets[0].weight && s.unit === sets[0].unit);
+  if (sameWeight && sets[0].weight != null) {
+    return `${f(sets[0].weight)} ${sets[0].unit ?? 'kg'} × ${sets.map((s) => s.reps ?? '?').join(' · ')}`;
+  }
+  return sets.map((s) => `${f(s.weight)}×${s.reps ?? '?'}`).join(' · ');
+}
+
+export function LastTimeLine({
+  prior,
+  isCardio,
+  trailing,
+}: {
+  prior: LoggedSet[];
+  isCardio: boolean;
+  /** A quiet action at the end of the line ("+ Note to self"); place it with ml-auto. */
+  trailing?: ReactNode;
+}) {
+  const text = lastTimeText(prior, isCardio);
+  if (!text && !trailing) return null;
+  return (
+    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-2">
+      {text && (
+        <>
+          <span className="lab">Last time</span>
+          <span className="num text-sm font-medium text-bone">{text}</span>
+        </>
+      )}
+      {trailing}
+    </div>
+  );
+}
+
+/**
+ * A quiet text action (secondary to the one green button on screen). The
+ * before: layer makes the hit area 44px tall without changing the look.
+ */
+export function QuietAction({
+  children,
+  onClick,
+  tone = 'muted',
+  className = '',
+  ...rest
+}: {
+  children: ReactNode;
+  onClick: () => void;
+  tone?: 'muted' | 'danger';
+  className?: string;
+} & Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'onClick' | 'className' | 'children' | 'type'>) {
+  return (
+    <button
+      {...rest}
+      type="button"
+      onClick={onClick}
+      className={`pointer-events-auto relative py-1 text-sm transition-colors before:absolute before:-inset-x-2 before:-inset-y-2.5 ${
+        tone === 'danger' ? 'text-danger/85 hover:text-danger' : 'text-muted hover:text-text'
+      } ${className}`}
+    >
+      {children}
+    </button>
   );
 }
 
@@ -683,23 +782,5 @@ export function EndSessionSheet({
         </Button>
       </div>
     </Sheet>
-  );
-}
-
-/** Session footer: one calm entry point to the end-session sheet. */
-export function SessionFooter({
-  onOpenEndSheet,
-  trailing,
-}: {
-  onOpenEndSheet: () => void;
-  trailing?: ReactNode;
-}) {
-  return (
-    <div className="pt-3 mt-3 border-t border-border flex items-center justify-between gap-3">
-      <Button variant="textlink" onClick={onOpenEndSheet} className="text-faint">
-        End or cancel session…
-      </Button>
-      {trailing}
-    </div>
   );
 }

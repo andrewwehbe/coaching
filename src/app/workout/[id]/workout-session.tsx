@@ -27,12 +27,13 @@ import {
   DoneScreen,
   EndSessionSheet,
   ExerciseHeading,
+  ExercisePager,
+  LastTimeLine,
   NoExercisesScreen,
   PainModal,
+  QuietAction,
   ReasonModal,
   SessionChrome,
-  SessionFooter,
-  summarizeSet,
   useOfflineSync,
   useWorkoutLifecycle,
   type LoggedSet,
@@ -101,42 +102,35 @@ function SupersetPanel({
   return (
     <section
       aria-label="Superset"
-      className="mb-4 rounded-[var(--r-card)] border border-accent/40 bg-accent/[0.06] overflow-hidden"
+      className="mt-4 flex items-stretch overflow-hidden rounded-[14px] border border-accent/40 bg-accent/[0.06]"
     >
-      <div className="flex items-center justify-between px-3 py-1.5 border-b border-accent/25">
-        <span className="text-[10px] uppercase tracking-[0.2em] text-accent font-medium">
-          Superset
-        </span>
-        <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-accent tabular-nums">
+      {/* One band: the round on the left, the two lifts beside it. */}
+      <div className="flex shrink-0 flex-col justify-center gap-0.5 border-r border-accent/25 px-3">
+        <span className="text-[10px] uppercase tracking-[0.2em] text-accent font-medium">Superset</span>
+        <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-accent tabular-nums">
           Round {Math.min(round, rounds || round)}
-          {rounds > 0 ? ` of ${rounds}` : ''}
+          {rounds > 0 ? `/${rounds}` : ''}
         </span>
       </div>
-      <div className="grid grid-cols-2 divide-x divide-accent/25">
-        {[a, b].map((ex) => {
-          const active = ex.id === activeId;
-          return (
-            <div
-              key={ex.id}
-              className={`px-3 py-2.5 ${active ? 'bg-accent/10' : ''}`}
-              aria-current={active ? 'step' : undefined}
-            >
-              <p
-                className={`text-xs font-medium leading-snug ${
-                  active ? 'text-text' : 'text-muted'
-                }`}
-              >
-                {ex.name}
-              </p>
-              <p className="mt-0.5 font-mono text-[10px] tabular-nums text-faint">
-                {ex.sets.length}
-                {ex.prescribedSets != null ? `/${ex.prescribedSets}` : ''} sets
-                {active ? ' · now' : ''}
-              </p>
-            </div>
-          );
-        })}
-      </div>
+      {[a, b].map((ex, i) => {
+        const active = ex.id === activeId;
+        return (
+          <div
+            key={ex.id}
+            className={`min-w-0 flex-1 px-3 py-2 ${i > 0 ? 'border-l border-accent/25' : ''} ${active ? 'bg-accent/10' : ''}`}
+            aria-current={active ? 'step' : undefined}
+          >
+            <p className={`truncate text-xs font-medium leading-snug ${active ? 'text-text' : 'text-muted'}`}>
+              {ex.name}
+            </p>
+            <p className="mt-0.5 font-mono text-[10px] tabular-nums text-faint">
+              {ex.sets.length}
+              {ex.prescribedSets != null ? `/${ex.prescribedSets}` : ''} sets
+              {active ? ' · now' : ''}
+            </p>
+          </div>
+        );
+      })}
     </section>
   );
 }
@@ -790,7 +784,6 @@ export function WorkoutSession({
         : [current, state[pairIdx]];
 
   const sortedSets = [...current.sets].sort((a, b) => a.setNumber - b.setNumber);
-  const lastTime = lastTimeText(current.priorSets, current.isCardio);
   const chip = cueChip(current.cue);
   const editing = draft.editingSetNumber != null;
   const nums = current.isCardio ? null : formNumbers();
@@ -817,15 +810,67 @@ export function WorkoutSession({
       ? `${logAction} · ${fmtW(nums.weight)} ${draft.unit} × ${nums.reps}`
       : logAction;
 
+  // "Same as last" only shows when it would log something other than what
+  // the green button already says (typed numbers, or a different
+  // suggestion): otherwise it is the same set, spelled out twice.
+  const lastLogged = sortedSets[sortedSets.length - 1] ?? null;
+  const sameAsPrev =
+    !bestMode &&
+    !current.isCardio &&
+    !editing &&
+    lastLogged != null &&
+    lastLogged.weight != null &&
+    lastLogged.reps != null &&
+    !(
+      nums?.fromSuggestion &&
+      draft.weight.trim() === '' &&
+      draft.reps.trim() === '' &&
+      nums.weight === lastLogged.weight &&
+      nums.reps === lastLogged.reps &&
+      (lastLogged.unit ?? draft.unit) === draft.unit
+    )
+      ? lastLogged
+      : null;
+
+  const painAction = (
+    <QuietAction tone="danger" onClick={() => setModal({ kind: 'pain', exerciseId: current.id, name: current.name })}>
+      Report pain
+    </QuietAction>
+  );
+  const skipAction = (
+    <QuietAction onClick={() => setModal({ kind: 'skip', exerciseId: current.id, name: current.name })}>
+      Skip exercise
+    </QuietAction>
+  );
+  const exerciseAction =
+    !bestMode && isLastPrescribed ? (
+      <QuietAction onClick={addExtraSet}>Add an extra set</QuietAction>
+    ) : !bestMode && current.sets.length > 0 && !isLastPrescribed ? (
+      <QuietAction onClick={moveToNextExercise}>Done with this exercise</QuietAction>
+    ) : null;
+
+  const selfNote = (
+    <SelfNoteCard
+      key={current.id}
+      workoutId={workoutId}
+      exerciseId={current.id}
+      note={current.selfNote}
+      className="ml-auto"
+      onChange={(note) =>
+        setState((prev) => prev.map((e) => (e.id === current.id ? { ...e, selfNote: note } : e)))
+      }
+    />
+  );
+
   return (
-    <main className={`flex flex-1 flex-col px-[22px] py-6 short:pt-3 max-w-md w-full mx-auto ${voiceOn ? 'pb-44' : ''}`}>
+    <main
+      className={`flex flex-1 flex-col px-6 pt-2 max-w-md w-full mx-auto ${voiceOn ? 'pb-24 short:pb-16' : 'pb-6'}`}
+    >
       <SessionChrome
         dayLabel={dayLabel}
         completedCount={completedCount}
         total={state.length}
-        currentIdx={currentIdx}
-        onPrev={() => setCurrentIdx((i) => Math.max(0, i - 1))}
-        onNext={() => setCurrentIdx((i) => Math.min(state.length - 1, i + 1))}
+        onEnd={() => setModal({ kind: 'end' })}
         online={online}
         pending={pending}
       />
@@ -834,26 +879,43 @@ export function WorkoutSession({
         <SupersetPanel a={supersetPair[0]} b={supersetPair[1]} activeId={current.id} />
       )}
 
-      <ExerciseHeading ex={current} done={finished(current)} />
+      <div className="mt-5 short:mt-3">
+        <ExerciseHeading
+          ex={current}
+          done={finished(current)}
+          total={state.length}
+          pager={
+            <ExercisePager
+              currentIdx={currentIdx}
+              total={state.length}
+              onPrev={() => setCurrentIdx((i) => Math.max(0, i - 1))}
+              onNext={() => setCurrentIdx((i) => Math.min(state.length - 1, i + 1))}
+            />
+          }
+        />
+      </div>
 
-      {lastTime && (
-        <div className="-mt-2 mb-5 short:mb-4 flex items-baseline gap-2.5">
-          <span className="lab">Last time</span>
-          <span className="num text-sm font-medium text-bone">{lastTime}</span>
-        </div>
-      )}
+      <div className="mt-3 space-y-2 short:mt-2">
+        {/* "+ Note to self" rides on the last-time line: the note, once
+            written, shows in this block too. */}
+        <LastTimeLine
+          prior={current.priorSets}
+          isCardio={current.isCardio}
+          trailing={current.selfNote ? null : selfNote}
+        />
+        {/* Read before the set, so it sits with the exercise, not under the logger. */}
+        <CoachNoteCard note={current.coachNote} />
+        {current.selfNote && selfNote}
+        {isDeload && <DeloadCard />}
+        {isFirstSetOverall && (
+          <p className="coach-quote border-warn/60! text-sm leading-snug text-text">
+            <span className="lab mr-2 text-warn">Warm up</span>
+            One light set first, form perfect.
+          </p>
+        )}
+      </div>
 
-      {isDeload && <DeloadCard className="mb-4" />}
-
-      {isFirstSetOverall && (
-        <div className="glass mb-4 border-warn/30! px-4 py-3.5 text-sm text-warn short:mb-3 short:py-2.5">
-          <strong className="font-semibold">Warmup first.</strong> Do at least one
-          warmup set with light weight and ensure form is perfect before logging
-          working sets.
-        </div>
-      )}
-
-      <section className="glass px-[22px] pt-[22px] pb-5 short:pt-4" aria-label="Log a set">
+      <section className="glass mt-4 px-5 pt-4 pb-2 short:mt-3 short:pt-3" aria-label="Log a set">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="lab text-text">
             {bestMode
@@ -867,9 +929,7 @@ export function WorkoutSession({
                   : `Set ${setNumber}`}
           </h2>
           {draft.editingSetNumber != null ? (
-            <Button variant="textlink" onClick={() => clearDraft(current.id)}>
-              Cancel edit
-            </Button>
+            <QuietAction onClick={() => clearDraft(current.id)}>Cancel edit</QuietAction>
           ) : (
             chip && <span className={`chip ${chip.tone === 'sky' ? 'chip-sky' : ''}`}>{chip.text}</span>
           )}
@@ -892,33 +952,26 @@ export function WorkoutSession({
 
         <button
           type="button"
-          className="btn-glow mt-4 w-full"
+          className="btn-glow mt-4 w-full short:mt-3"
           onClick={() => submitSet()}
           disabled={!canLog}
         >
           {logLabel}
         </button>
 
-        {(() => {
-          if (bestMode || current.isCardio || draft.editingSetNumber != null) return null;
-          if (current.sets.length === 0) return null;
-          const last = current.sets[current.sets.length - 1];
-          if (last.weight == null || last.reps == null) return null;
-          return (
-            <button
-              type="button"
-              className="btn-glass mt-2.5 h-11 w-full text-sm font-medium text-muted hover:text-text"
-              onClick={() => submitSet({ useLast: true })}
-            >
-              Same as previous ({fmtW(last.weight)} {last.unit ?? ''} × {last.reps})
-            </button>
-          );
-        })()}
-
         <MoreFields
           draft={draft}
           isCardio={current.isCardio}
           onPatch={(patch) => patchDraft(current.id, patch)}
+          leading={
+            sameAsPrev ? (
+              <QuietAction onClick={() => submitSet({ useLast: true })}>
+                Same as last ({fmtW(sameAsPrev.weight)} {sameAsPrev.unit ?? ''} × {sameAsPrev.reps})
+              </QuietAction>
+            ) : (
+              exerciseAction
+            )
+          }
           video={
             <VideoUpload
               videoUrl={draft.videoUrl}
@@ -933,7 +986,7 @@ export function WorkoutSession({
       </section>
 
       {sortedSets.length > 0 && (
-        <ul className="mt-4 space-y-0.5" aria-label={bestMode ? 'Best set' : 'Logged sets'}>
+        <ul className="mt-1" aria-label={bestMode ? 'Best set' : 'Logged sets'}>
           {sortedSets.map((s) => {
             const isEditingThis = draft.editingSetNumber === s.setNumber;
             const delta = deltaVsLast(s, current.priorSets);
@@ -942,7 +995,9 @@ export function WorkoutSession({
                 <button
                   type="button"
                   onClick={() => (isEditingThis ? clearDraft(current.id) : loadSetForEdit(s))}
-                  className={`flex w-full items-center gap-3 rounded-[14px] px-1.5 py-2 text-left transition-colors ${
+                  // 44px tall; 40px on short phones, where the before: layer
+                  // keeps the hit area at 44px.
+                  className={`relative flex min-h-11 w-full items-center gap-3 rounded-[14px] px-2 text-left transition-colors short:min-h-10 before:absolute before:inset-x-0 before:-inset-y-0.5 ${
                     isEditingThis ? 'bg-primary/10' : 'hover:bg-white/[0.03]'
                   }`}
                 >
@@ -966,57 +1021,16 @@ export function WorkoutSession({
         </ul>
       )}
 
-      <div className="mt-6">
-        <CoachNoteCard note={current.coachNote} />
-      </div>
-
-      <SelfNoteCard
-        workoutId={workoutId}
-        exerciseId={current.id}
-        note={current.selfNote}
-        onChange={(note) =>
-          setState((prev) =>
-            prev.map((e) => (e.id === current.id ? { ...e, selfNote: note } : e))
-          )
-        }
-      />
-
-      <section className="mt-5 space-y-3">
-        <div className="flex gap-2">
-          <Button
-            variant="dangerGhost"
-            className="flex-1"
-            onClick={() => setModal({ kind: 'pain', exerciseId: current.id, name: current.name })}
-          >
-            Report pain
-          </Button>
-          <button
-            type="button"
-            className="btn-glass h-11 flex-1 text-sm font-medium text-muted hover:text-text"
-            onClick={() => setModal({ kind: 'skip', exerciseId: current.id, name: current.name })}
-          >
-            Skip exercise
-          </button>
+      {/* Quiet actions for this exercise. With voice on, pain and skip sit
+          either side of the mic (VoiceLogger's dock), and "Done with this
+          exercise" sits in the card's quiet row unless "Same as last" has it. */}
+      {((sameAsPrev && exerciseAction) || !voiceOn) && (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 px-1">
+          {!voiceOn && painAction}
+          {!voiceOn && skipAction}
+          {sameAsPrev && exerciseAction}
         </div>
-
-        {!bestMode && isLastPrescribed && (
-          <Button variant="textlink" className="w-full justify-center text-sm text-muted" onClick={addExtraSet}>
-            Add an extra set
-          </Button>
-        )}
-
-        {!bestMode && current.sets.length > 0 && !isLastPrescribed && (
-          <Button
-            variant="textlink"
-            className="w-full justify-center text-sm text-muted"
-            onClick={moveToNextExercise}
-          >
-            Done with this exercise
-          </Button>
-        )}
-
-        <SessionFooter onOpenEndSheet={() => setModal({ kind: 'end' })} />
-      </section>
+      )}
 
       {voiceOn && (
         <VoiceLogger
@@ -1026,6 +1040,8 @@ export function WorkoutSession({
           currentSetNumber={nextSetNumber(current.sets)}
           defaultUnit={draft.unit}
           onCommit={commitVoiceDraft}
+          dockStart={painAction}
+          dockEnd={skipAction}
         />
       )}
 
@@ -1137,18 +1153,6 @@ function describeLogged(s: LoggedSet, isCardio: boolean): string {
   return `${fmtW(s.weight)} ${s.unit ?? 'kg'} × ${s.reps ?? '?'}`;
 }
 
-/** "70 kg × 7 · 7 · 6", or per-set pairs when the weight changed. */
-function lastTimeText(prior: LoggedSet[], isCardio: boolean): string | null {
-  if (prior.length === 0) return null;
-  const sets = [...prior].sort((a, b) => a.setNumber - b.setNumber);
-  if (isCardio) return sets.map((s) => `${s.cardioMinutes ?? '?'} min`).join(' · ');
-  const sameWeight = sets.every((s) => s.weight === sets[0].weight && s.unit === sets[0].unit);
-  if (sameWeight && sets[0].weight != null) {
-    return `${fmtW(sets[0].weight)} ${sets[0].unit ?? 'kg'} × ${sets.map((s) => s.reps ?? '?').join(' · ')}`;
-  }
-  return sets.map((s) => `${fmtW(s.weight)}×${s.reps ?? '?'}`).join(' · ');
-}
-
 /** The coaching cue as one chip (it was a big card before the redesign). */
 function cueChip(cue: Cue): { text: string; tone: 'green' | 'sky' } | null {
   switch (cue.kind) {
@@ -1203,7 +1207,7 @@ function BigNumbers({
   const repsId = useId();
   const negative = draft.weight.trim().startsWith('-');
   return (
-    <div className="mt-4 flex items-stretch">
+    <div className="mt-3 flex items-stretch short:mt-2">
       <div className="min-w-0 flex-1">
         <label htmlFor={weightId} className="sr-only">
           Weight
@@ -1309,29 +1313,30 @@ function MoreFields({
   isCardio,
   onPatch,
   video,
+  leading,
 }: {
   draft: Draft;
   isCardio: boolean;
   onPatch: (patch: Partial<Draft>) => void;
   video: ReactNode;
+  /** A quiet action shown at the start of the same row ("Same as last"). */
+  leading?: ReactNode;
 }) {
   const hasExtras = !!draft.notes || !!draft.rir || !!draft.videoUrl || !!draft.videoError;
   const [open, setOpen] = useState(false);
   const shown = open || hasExtras;
   const rirId = useId();
   return (
-    <div className="mt-3">
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        aria-expanded={shown}
-        className="lab flex w-full items-center justify-center gap-1.5 py-2 hover:text-text"
-      >
-        {isCardio ? 'Note or video' : 'Note, RIR, video'}
-        <span aria-hidden="true">{shown ? '−' : '+'}</span>
-      </button>
+    <div>
+      <div className={`flex h-11 items-center ${leading ? 'justify-between' : 'justify-center'}`}>
+        {leading}
+        <QuietAction onClick={() => setOpen((o) => !o)} aria-expanded={shown} className="flex items-center gap-1.5">
+          <span>{isCardio ? 'Note or video' : 'Note, RIR, video'}</span>
+          <span aria-hidden="true">{shown ? '−' : '+'}</span>
+        </QuietAction>
+      </div>
       {shown && (
-        <div className="mt-2 space-y-3">
+        <div className="mt-1 mb-3 space-y-3">
           {!isCardio && (
             <div>
               <label htmlFor={rirId} className="lab mb-1 block">

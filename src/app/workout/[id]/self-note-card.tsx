@@ -12,11 +12,14 @@ export function SelfNoteCard({
   exerciseId,
   note,
   onChange,
+  className = '',
 }: {
   workoutId: string;
   exerciseId: string;
   note: string | null;
   onChange: (note: string | null) => void;
+  /** Placement of the quiet "+ Note to self" button (the empty state). */
+  className?: string;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(note ?? '');
@@ -53,7 +56,7 @@ export function SelfNoteCard({
 
   if (editing) {
     return (
-      <div className="mb-5 rounded-2xl border border-primary/30 bg-primary/8 px-4 py-3 text-sm">
+      <div className="w-full rounded-2xl border border-primary/30 bg-primary/8 px-4 py-3 text-sm">
         <p className="text-xs uppercase tracking-wide text-primary-hi mb-2 font-medium">
           Note to self
         </p>
@@ -93,21 +96,20 @@ export function SelfNoteCard({
   }
 
   if (note) {
+    // Same quiet left-ruled line as the coach's note, in green.
     return (
-      <div className="mb-5 rounded-2xl border border-primary/30 bg-primary/8 px-4 py-3 text-sm">
-        <div className="mb-1 flex items-center justify-between">
-          <p className="text-xs uppercase tracking-wide text-primary-hi font-medium">
-            Note to self
-          </p>
-          <button
-            type="button"
-            onClick={startEditing}
-            className="text-xs text-muted hover:text-text"
-          >
-            Edit
-          </button>
-        </div>
-        <p className="whitespace-pre-wrap text-text">{note}</p>
+      <div className="coach-quote flex items-start gap-3 border-primary/60!">
+        <p className="min-w-0 flex-1 whitespace-pre-wrap text-sm leading-snug text-text line-clamp-2">
+          <span className="lab mr-2 text-primary-hi">Note to self</span>
+          {note}
+        </p>
+        <button
+          type="button"
+          onClick={startEditing}
+          className="relative text-sm text-muted hover:text-text before:absolute before:-inset-x-2 before:-inset-y-3"
+        >
+          Edit
+        </button>
       </div>
     );
   }
@@ -116,9 +118,9 @@ export function SelfNoteCard({
     <button
       type="button"
       onClick={startEditing}
-      className="mb-5 text-sm text-muted hover:text-text"
+      className={`relative py-1 text-sm text-muted hover:text-text before:absolute before:-inset-x-2 before:-inset-y-2.5 ${className}`}
     >
-      + Add a note to self
+      + Note to self
     </button>
   );
 }
