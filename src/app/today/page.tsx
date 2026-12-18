@@ -64,12 +64,6 @@ export default async function TodayPage({
   });
   const announceEnabled =
     !offerVoiceIntro && (ANNOUNCE_TO_EVERYONE || ANNOUNCE_CLIENT_IDS.has(user.id));
-  // "Try it" goes where the home button would resume; with no workout in
-  // progress it just closes (starting one is the Start button's job).
-  const current = schedule.days.find(
-    (d) => d.dayId === schedule.suggested?.dayId && d.status === 'in_progress' && d.workoutId,
-  );
-  const tryHref = current?.workoutId ? `/workout/${current.workoutId}` : null;
 
   if (!schedule.programId) {
     return (
@@ -91,7 +85,7 @@ export default async function TodayPage({
   return (
     <>
       <FeatureAnnounce enabled={announceEnabled} />
-      {offerVoiceIntro && <VoiceIntro tryHref={tryHref} />}
+      {offerVoiceIntro && <VoiceIntro />}
       <LoadInView
       greetingName={user.greetingName}
       days={schedule.days.map((d) => ({

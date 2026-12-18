@@ -6,7 +6,7 @@ import { db } from '@/lib/supabase';
 import { voiceLoggingEnabled } from '@/lib/voice/config';
 
 /**
- * The client closed the "New: log by voice" card (Try it / Got it).
+ * The client closed the "New: log by voice" card (Got it).
  * Stamps clients.voice_intro_seen_at so /today stops offering it. Keeps
  * the first stamp: the ?voice-intro=1 preview override can close the card
  * again without moving it.

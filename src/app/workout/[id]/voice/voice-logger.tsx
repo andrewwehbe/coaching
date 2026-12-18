@@ -355,7 +355,7 @@ export function VoiceLogger({
     />
     {/* On short screens (iPhone SE) the mic drops its label and sits a bit
         smaller and lower, so it clears the Log button without scrolling. */}
-    <div className="pointer-events-none fixed inset-x-0 bottom-[max(1.25rem,calc(env(safe-area-inset-bottom)+0.75rem))] z-40 flex flex-col items-center gap-2 short:bottom-[max(0.75rem,calc(env(safe-area-inset-bottom)+0.5rem))] short:gap-0">
+    <div className="pointer-events-none fixed inset-x-0 bottom-[max(1.25rem,calc(env(safe-area-inset-bottom)+0.75rem))] z-40 flex flex-col items-center gap-2 short:bottom-[max(0.75rem,calc(env(safe-area-inset-bottom)+0.5rem))] short:gap-0 select-none [-webkit-touch-callout:none]">
       <div className="short:-mt-3 short:origin-bottom short:scale-[0.8125]">
         <MicButton
           size={64}
@@ -377,7 +377,7 @@ export function VoiceLogger({
   return (
     <>
       <div
-        className="fixed inset-0 z-50 bg-bg/60 backdrop-blur-[3px]"
+        className="fixed inset-0 z-50 bg-bg/60 backdrop-blur-[3px] select-none [-webkit-touch-callout:none]"
         onClick={() => {
           // Ignore the release of the press that opened the sheet, and never
           // drop a draft mid-listen by a stray tap.
@@ -391,7 +391,7 @@ export function VoiceLogger({
         role="dialog"
         aria-modal="true"
         aria-label={`Voice log for ${current?.name ?? 'this exercise'}`}
-        className="glass-sheet sheet-rise fixed inset-x-2.5 z-50 mx-auto flex max-w-md flex-col overflow-hidden"
+        className="glass-sheet sheet-rise fixed inset-x-2.5 z-50 mx-auto flex max-w-md flex-col overflow-hidden select-none [-webkit-touch-callout:none]"
         style={{
           // Floats above the home indicator; never taller than the space
           // between the status bar / Dynamic Island and that bottom gap.
@@ -470,7 +470,7 @@ export function VoiceLogger({
                 aria-label={draft ? 'Type a fix' : 'Type what you did'}
                 maxLength={MAX_TRANSCRIPT_CHARS}
                 autoFocus={phase === 'text'}
-                className="h-12 min-w-0 flex-1 rounded-[14px] border border-white/[0.07] bg-white/[0.04] px-3.5 text-text placeholder:text-faint focus:border-primary/60 focus:outline-none focus:ring-2 focus:ring-primary/20"
+                className="h-12 min-w-0 flex-1 rounded-[14px] border border-white/[0.07] bg-white/[0.04] px-3.5 text-text placeholder:text-faint focus:border-primary/60 focus:outline-none focus:ring-2 focus:ring-primary/20 select-text [-webkit-touch-callout:default]"
               />
               <button type="submit" disabled={!typed.trim()} className="btn-glass h-12 px-4 text-sm">
                 {draft ? 'Fix' : 'Go'}
@@ -812,7 +812,7 @@ function EditableNumber({
           if (e.key === 'Enter') commit();
           if (e.key === 'Escape') setEditing(false);
         }}
-        className="num w-[4.5ch] rounded-md border border-primary/50 bg-white/[0.06] px-1 text-[19px] text-text focus:outline-none"
+        className="num w-[4.5ch] rounded-md border border-primary/50 bg-white/[0.06] px-1 text-[19px] text-text focus:outline-none select-text [-webkit-touch-callout:default]"
       />
     );
   }
@@ -887,7 +887,7 @@ function MicButton({
   return (
     <button
       type="button"
-      className={`mic-ring pointer-events-auto shrink-0 text-text ${live ? 'is-live' : ''}`}
+      className={`mic-ring pointer-events-auto shrink-0 select-none text-text ${live ? 'is-live' : ''}`}
       style={{ width: size, height: size }}
       aria-label={
         label ??

@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
 
 import { Button, Sheet } from '@/components/ui';
 import {
@@ -20,7 +19,7 @@ function hasSpeechRecognition(): boolean {
 }
 
 function markSeen() {
-  // keepalive: "Try it" navigates away right after; the stamp must still land.
+  // keepalive: the stamp must still land if the page is left right after.
   fetch('/api/client/voice/intro-seen', { method: 'POST', keepalive: true }).catch(() => {});
 }
 
@@ -30,8 +29,7 @@ function markSeen() {
  * ?voice-intro=1); this only adds the browser check: no speech
  * recognition here = the mic would not work, so no card and no stamp.
  */
-export function VoiceIntro({ tryHref }: { tryHref: string | null }) {
-  const router = useRouter();
+export function VoiceIntro() {
   const [open, setOpen] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [started, setStarted] = useState(false);
@@ -46,11 +44,10 @@ export function VoiceIntro({ tryHref }: { tryHref: string | null }) {
 
   if (!open) return null;
 
-  function close(next: 'try' | 'dismiss') {
+  function close() {
     videoRef.current?.pause();
     markSeen();
     setOpen(false);
-    if (next === 'try' && tryHref) router.push(tryHref);
   }
 
   function toggle() {
@@ -78,7 +75,7 @@ export function VoiceIntro({ tryHref }: { tryHref: string | null }) {
     <Sheet
       title="New: log by voice"
       subtitle="Say your sets out loud. It fills them in, you check, tap Log."
-      onClose={() => close('dismiss')}
+      onClose={close}
       titleClassName="font-display text-[26px] leading-none text-text"
       panelClassName="space-y-3!"
     >
@@ -167,14 +164,9 @@ export function VoiceIntro({ tryHref }: { tryHref: string | null }) {
         )}
       </div>
 
-      <div className="space-y-2">
-        <Button variant="cta" onClick={() => close('try')}>
-          Try it
-        </Button>
-        <Button variant="ghost" className="w-full" onClick={() => close('dismiss')}>
-          Got it
-        </Button>
-      </div>
+      <Button variant="cta" onClick={close}>
+        Got it
+      </Button>
     </Sheet>
   );
 }
