@@ -116,6 +116,26 @@ describe('toolOutputToDraft', () => {
     expect(d.questions).toHaveLength(1);
   });
 
+  it('accepts an exercise name or "*" where a ref belongs (no question)', () => {
+    const set = (ex: string, n: number) => ({ ex, set: n, weight: 72.5, unit: 'kg', reps: 7, minutes: null, note: null });
+    const d = toolOutputToDraft(
+      { sets: [set('Hack Squat', 2), set('hamstring curl', 1), set('*', 3)], skips: [], pains: [], questions: [] },
+      ctx,
+    );
+    expect(d.sets.map((s) => [s.exerciseId, s.setNumber])).toEqual([[HACK, 2], [CURL, 1], [HACK, 3]]);
+    expect(d.questions).toEqual([]);
+  });
+
+  it('asks once, however many sets cannot be placed', () => {
+    const set = (ex: string, n: number) => ({ ex, set: n, weight: 50, unit: 'kg', reps: 5, minutes: null, note: null });
+    const d = toolOutputToDraft(
+      { sets: [set('Bench Press', 1), set('e9', 2), set('e2', 40)], skips: [], pains: [], questions: [] },
+      ctx,
+    );
+    expect(d.sets).toEqual([]);
+    expect(d.questions).toHaveLength(1);
+  });
+
   it('rejects malformed output', () => {
     expect(() => toolOutputToDraft({ sets: [{ ex: 'e2' }] }, ctx)).toThrow();
   });

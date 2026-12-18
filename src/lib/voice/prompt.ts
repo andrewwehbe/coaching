@@ -17,12 +17,13 @@ Output only NEW or CHANGED things. Sets marked "done" are already saved: never r
 If a current draft is given, they are fixing it: return the whole draft with the fix applied, other rows unchanged.
 
 Sets:
-- ex = ref like e2. No exercise named = the current one (*).
+- ex = ref like e2, never a name. No exercise named = the current one (*).
 - No set number = that exercise's next set, counting up. "set 2, 75 for 6" = set 2. "a third set" = set 3.
 - "72.5 for 7, then 7, then 6" = 3 sets at 72.5. A weight carries over until a new one is said. More sets than planned is normal: never ask about it.
 - "for", "four" or "4" between a weight and reps means "for": "72.5 4 7" = 72.5 for 7.
 - "same as last time" = that exercise's last-time sets for the set numbers still to do.
 - "copy the second one", "same as set 2", "copy the last one" = repeat that set's numbers (from this message, else done). Clear: no question.
+- "same", "same again", "again", "same weight same reps" = ONE set on the current exercise at the next set number, copying the latest set (from this message, else done on it, else last time). No question.
 - "around 80", "about 80" = 80. No question, no note.
 - "add 2.5" = previous set's weight (done this session, else last time) plus 2.5.
 - Negative weights are real (counterweighted or assisted machines): "minus 20", "negative 20" or "-20" = weight -20. Keep the sign.
@@ -233,11 +234,21 @@ export function cleanNote(raw: string | null | undefined, max: number): string |
 /** Validates the tool input and maps refs back to exercise ids. */
 export function toolOutputToDraft(input: unknown, ctx: VoiceContext): VoiceDraft {
   const parsed = ToolOutput.parse(input);
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
   const idFor = (ref: string | null): string | null => {
     if (!ref) return null;
-    const m = ref.trim().match(/^e(\d+)\*?$/i);
-    if (!m) return null;
-    return ctx.exercises[Number(m[1]) - 1]?.id ?? null;
+    const r = ref.trim();
+    const m = r.match(/^e(\d+)\*?$/i);
+    if (m) return ctx.exercises[Number(m[1]) - 1]?.id ?? null;
+    if (r === '*') return ctx.currentExerciseId;
+    // The model sometimes writes the exercise's name instead of its ref
+    // ("Hack Squat"): take it when it points at exactly one exercise.
+    const n = norm(r);
+    if (n.length < 3) return null;
+    const exact = ctx.exercises.filter((e) => norm(e.name) === n);
+    if (exact.length === 1) return exact[0].id;
+    const partial = ctx.exercises.filter((e) => norm(e.name).includes(n));
+    return partial.length === 1 ? partial[0].id : null;
   };
   const questions = parsed.questions.map((q) => ({
     exerciseId: idFor(q.ex),
@@ -247,10 +258,20 @@ export function toolOutputToDraft(input: unknown, ctx: VoiceContext): VoiceDraft
 
   const seen = new Set<string>();
   const sets: DraftSet[] = [];
+  // Only for a set we truly cannot place (an exercise not in this workout,
+  // or a set number outside 1-20); asked once, however many sets it hit.
+  let unplaced = false;
   for (const s of parsed.sets) {
     const exerciseId = idFor(s.ex);
     if (!exerciseId || s.set < 1 || s.set > 20) {
-      questions.push({ exerciseId: null, setNumber: null, text: 'I lost track of one set. Which exercise was it?' });
+      if (!unplaced) {
+        unplaced = true;
+        questions.push({
+          exerciseId: null,
+          setNumber: null,
+          text: "I couldn't tell which exercise or set one of those was for. Say it again with the exercise name and set number.",
+        });
+      }
       continue;
     }
     const k = `${exerciseId}:${s.set}`;

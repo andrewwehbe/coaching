@@ -4,13 +4,13 @@
  *   npm run voice-eval            real Haiku + local baseline
  *   npm run voice-eval -- --local local parser only (no API calls)
  *
- * 35 realistic utterances against a fixed legs-day context (no database),
+ * 55 realistic utterances against a fixed legs-day context (no database),
  * each with the exact draft we expect. A case passes when the sets match
  * exactly (exercise, set number, weight, unit, reps, minutes), skips and
  * pain flags match (including the pain's set number, or null for the
  * whole exercise), pain notes are short labels, set notes are short, any
  * expected note word is present, and a question is asked exactly when one
- * is expected (no question otherwise). Costs about a cent per full run.
+ * is expected (no question otherwise). Costs about 2 cents per full run.
  */
 import { config } from 'dotenv';
 
@@ -131,6 +131,37 @@ const CASES: Case[] = [
     },
     sets: [['H', 2, -20, 'kg', 10]] },
   { name: 'bodyweight for 12', freshEx: 'CA', said: 'bodyweight for 12', sets: [['CA', 1, 0, 'kg', 12]] },
+  // ---- how clients actually talk (added 2026-12-18) ----
+  { name: 'filler words', said: 'uh okay so um I did like seventy five, yeah seventy five for six',
+    sets: [['H', 2, 75, 'kg', 6]] },
+  { name: 'same weight, new reps', said: 'same weight, 7 reps', sets: [['H', 2, 72.5, 'kg', 7]] },
+  { name: 'same again', said: 'same again', sets: [['H', 2, 72.5, 'kg', 7]] },
+  { name: 'failed at', said: 'I failed at 5 on 80', sets: [['H', 2, 80, 'kg', 5]] },
+  { name: 'sets of reps (fresh)', fresh: true, said: 'did 3 sets of 8 at 75',
+    sets: [['H', 1, 75, 'kg', 8], ['H', 2, 75, 'kg', 8], ['H', 3, 75, 'kg', 8]] },
+  { name: '3 by 8 (fresh)', fresh: true, said: '75, 3 by 8',
+    sets: [['H', 1, 75, 'kg', 8], ['H', 2, 75, 'kg', 8], ['H', 3, 75, 'kg', 8]] },
+  { name: 'and a half', said: 'seventy two and a half for seven', sets: [['H', 2, 72.5, 'kg', 7]] },
+  { name: 'two different sets', said: 'I did 75 for 6 and 70 for 8',
+    sets: [['H', 2, 75, 'kg', 6], ['H', 3, 70, 'kg', 8]] },
+  { name: 'self-correction mid sentence', said: '80 for 6, no wait, 85 for 6', sets: [['H', 2, 85, 'kg', 6]] },
+  { name: 'reps in the tank', said: '75 for 6, had 2 left in the tank', sets: [['H', 2, 75, 'kg', 6]] },
+  { name: 'big jump kept as said', said: '175 for 6', sets: [['H', 2, 175, 'kg', 6]] },
+  { name: 'fix a logged set', said: 'the first set was actually 6 not 7', sets: [['H', 1, 72.5, 'kg', 6]] },
+  { name: 'kilos on a pounds exercise', said: 'hamstring curls 50 kilos for 10 and 10',
+    sets: [['C', 1, 50, 'kg', 10], ['C', 2, 50, 'kg', 10]] },
+  { name: 'pounds words', current: 'C', currentSet: 1, said: 'a hundred and ten pounds for ten',
+    sets: [['C', 1, 110, 'lb', 10]] },
+  { name: 'skip cardio', said: 'skip the treadmill, no time today', sets: [], skips: ['T'] },
+  { name: 'incline walk minutes', current: 'T', currentSet: 1, said: 'ten minutes incline walk',
+    sets: [['T', 1, 'min', 10]] },
+  { name: 'pain on a named set, no numbers', said: 'my shoulder clicked on the first set',
+    sets: [], pains: [['H', 1]], painNoteHas: 'shoulder' },
+  { name: 'lebanese "yalla"', said: 'yalla 75 for 6 khalas', sets: [['H', 2, 75, 'kg', 6]] },
+  { name: 'reps first, weight after', said: 'six reps, seventy five kilos', sets: [['H', 2, 75, 'kg', 6]] },
+  { name: 'all three sets of leg extension redone',
+    said: 'leg extension was 110 for 8, 8, and 6',
+    sets: [['LE', 1, 110, 'kg', 8], ['LE', 2, 110, 'kg', 8], ['LE', 3, 110, 'kg', 6]] },
 ];
 
 function contextFor(c: Case): VoiceContext {
