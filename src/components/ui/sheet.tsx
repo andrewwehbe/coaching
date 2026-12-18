@@ -17,10 +17,16 @@ export function Sheet({
   subtitle,
   onClose,
   dismissible = true,
+  titleClassName = 'text-lg font-semibold',
+  panelClassName = '',
   children,
 }: {
   title: string;
   subtitle?: string;
+  /** Override the title's type (e.g. the display serif for announcements). */
+  titleClassName?: string;
+  /** Extra classes on the panel (e.g. tighter spacing). */
+  panelClassName?: string;
   onClose: () => void;
   dismissible?: boolean;
   children: ReactNode;
@@ -47,10 +53,10 @@ export function Sheet({
         aria-modal="true"
         aria-label={title}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-sm bg-surface rounded-[var(--r-card)] border border-border p-5 space-y-4 shadow-[0_30px_80px_-20px_rgba(0,0,0,0.8)]"
+        className={`w-full max-w-sm bg-surface rounded-[var(--r-card)] border border-border p-5 space-y-4 shadow-[0_30px_80px_-20px_rgba(0,0,0,0.8)] ${panelClassName}`.trim()}
       >
         <div>
-          <h3 className="text-lg font-semibold">{title}</h3>
+          <h3 className={titleClassName}>{title}</h3>
           {subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}
         </div>
         {children}
