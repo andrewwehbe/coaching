@@ -2,6 +2,7 @@ import 'server-only';
 
 import { startOfWeek, formatISO, differenceInCalendarDays } from 'date-fns';
 
+import { liveDays } from './live-days';
 import { db } from './supabase';
 
 export type ScheduledDay = {
@@ -87,11 +88,15 @@ export async function buildTodaySchedule(clientId: string): Promise<TodaySchedul
     };
   }
 
-  const { data: days } = await supa
+  // Days with no live exercise are archived days (coach "archive_day"):
+  // left out so they never show as blank days. Their past workouts still
+  // load by id.
+  const { data: dayRows } = await supa
     .from('days')
-    .select('id, day_index, label')
+    .select('id, day_index, label, exercises(archived_at)')
     .eq('program_id', program.id)
     .order('day_index');
+  const days = liveDays(dayRows ?? []);
 
   const trainedDays = new Set<number>();
   for (const w of recent ?? []) {
@@ -110,7 +115,7 @@ export async function buildTodaySchedule(clientId: string): Promise<TodaySchedul
     }
   }
 
-  const scheduled: ScheduledDay[] = (days ?? []).map((d) => {
+  const scheduled: ScheduledDay[] = days.map((d) => {
     const w = byDayId.get(d.id);
     let status: ScheduledDay['status'] = 'upcoming';
     if (w) {

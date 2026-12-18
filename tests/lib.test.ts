@@ -48,6 +48,7 @@ import {
   type RirExposure,
 } from '../src/lib/rir-drift';
 import { toggleWeightSign } from '../src/lib/weight';
+import { hasLiveExercises, liveDays } from '../src/lib/live-days';
 
 let passed = 0;
 let failed = 0;
@@ -4700,6 +4701,18 @@ check('quote: long note cut to 160 chars', (quoteClientText('a'.repeat(400)) ?? 
   eq('autofinish: idle + skip-only picked, live + empty kept open', picked.map((p) => p.id), ['idle', 'skips']);
   eq('autofinish: stamped at last set', picked[0]?.completedAt, '2026-10-19T07:00:00.000Z');
   eq('autofinish: exactly at the idle edge finishes', pickIdleWorkouts([{ id: 'edge', exercise_logs: [{ created_at: '2026-10-19T08:00:00Z', sets: [] }] }], now, 4 * H).length, 1);
+}
+
+// ---------- live days (Today hides archived days) ----------
+{
+  const live = { id: 'push', exercises: [{ archived_at: null }, { archived_at: '2026-12-01T00:00:00Z' }] };
+  const archived = { id: 'old', exercises: [{ archived_at: '2026-12-01T00:00:00Z' }, { archived_at: '2026-12-01T00:00:00Z' }] };
+  const empty = { id: 'blank', exercises: [] };
+  const missing = { id: 'nulls', exercises: null };
+  check('live days: a day with one live exercise stays', hasLiveExercises(live));
+  check('live days: a day whose exercises are all archived (archive_day) is hidden', !hasLiveExercises(archived));
+  check('live days: a day with no exercises at all is hidden', !hasLiveExercises(empty) && !hasLiveExercises(missing));
+  eq('live days: order kept, archived day dropped', liveDays([live, archived, { ...live, id: 'pull' }]).map((d) => d.id), ['push', 'pull']);
 }
 
 // ---------- summary ----------
