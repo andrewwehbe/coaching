@@ -236,7 +236,9 @@ export function VoiceLogger({
       setMessage(
         problem === 'denied'
           ? 'The mic is blocked. Allow the microphone for this site, or type it below.'
-          : "I didn't hear anything. Try again, or type it below.",
+          : problem === 'unavailable'
+            ? "Voice isn't available here (home-screen apps often can't use it). Type it below instead."
+            : "I didn't hear anything. Try again, or type it below.",
       );
       setPhase(draftRef.current ? 'review' : 'text');
     },
@@ -258,7 +260,7 @@ export function VoiceLogger({
         if (!fixTurnRef.current) setHeard('');
         setPhase('listening');
       } else {
-        setMessage("The mic didn't start. Type it below instead.");
+        setMessage("Voice isn't available here right now. Type it below instead.");
         setPhase(draftRef.current ? 'review' : 'text');
       }
       return ok;
@@ -448,7 +450,7 @@ export function VoiceLogger({
           {phase === 'text' && (
             <p className="mt-2 text-sm text-muted">
               {capture.supported === false
-                ? "Voice isn't available in this browser. Type what you did and I'll fill in the sets."
+                ? "Voice isn't available here. Type what you did and I'll fill in the sets."
                 : 'Type what you did and I will fill in the sets.'}
             </p>
           )}
@@ -654,6 +656,7 @@ function DraftView({
       ))}
       {nothing && <p className="text-sm text-muted">Nothing to log from that. Try again or type it.</p>}
       {groups.length > 0 && <p className="lab mt-5 text-center">Not saved yet · tap a number to fix it</p>}
+      {!nothing && <p className="mt-2 text-center text-xs text-muted">Your coach sees what you said.</p>}
     </div>
   );
 }

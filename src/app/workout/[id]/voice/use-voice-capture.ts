@@ -62,7 +62,13 @@ function join(...parts: string[]): string {
 }
 
 export type CaptureStatus = 'idle' | 'listening' | 'stopping';
-export type CaptureProblem = 'denied' | 'no-speech' | 'error' | null;
+/**
+ * 'denied' = the person (or the browser for this site) refused the mic.
+ * 'unavailable' = speech recognition is not offered here at all, e.g. an
+ * iPhone home-screen app ("service-not-allowed"), no microphone, or an
+ * unsupported language. Different fix, different words in the sheet.
+ */
+export type CaptureProblem = 'denied' | 'unavailable' | 'no-speech' | 'error' | null;
 
 export function useVoiceCapture(opts: {
   /** Called once per listening turn with the final words (may be empty). */
@@ -148,15 +154,21 @@ export function useVoiceCapture(opts: {
     rec.onerror = (e) => {
       if (e.error === 'aborted') return;
       const p: CaptureProblem =
-        e.error === 'not-allowed' || e.error === 'service-not-allowed'
+        e.error === 'not-allowed'
           ? 'denied'
-          : e.error === 'no-speech'
-            ? 'no-speech'
-            : 'error';
+          : e.error === 'service-not-allowed' ||
+              e.error === 'audio-capture' ||
+              e.error === 'language-not-supported'
+            ? 'unavailable'
+            : e.error === 'no-speech'
+              ? 'no-speech'
+              : 'error';
       problemRef.current = p;
       setProblem(p);
       // Permission problems will not fix themselves on a restart.
-      if (p === 'denied') stoppingRef.current = true;
+      if (p === 'denied' || p === 'unavailable') stoppingRef.current = true;
+      // Not offered here: show the typing mode from now on.
+      if (p === 'unavailable') setSupported(false);
     };
     rec.onend = () => {
       if (doneRef.current) return;
