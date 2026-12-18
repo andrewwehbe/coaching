@@ -49,6 +49,12 @@ export type VoiceExercise = {
 
 type Phase = 'listening' | 'thinking' | 'review' | 'text';
 
+/**
+ * More draft rows than this (a whole superset: 3 + 3) and short phones get
+ * tighter rows and a one-line transcript, so it still fits one screen.
+ */
+const DENSE_ROWS = 4;
+
 /** The server gives Claude 25s; past this the phone reads it itself. */
 const PARSE_TIMEOUT_MS = 30_000;
 
@@ -460,6 +466,7 @@ export function VoiceLogger({
               text={phase === 'listening' ? capture.text : heard}
               placeholder={phase === 'listening' ? 'Say it like: 72.5 for 7, then 7, then 6' : ''}
               dim={phase === 'thinking'}
+              tight={(draft?.sets.length ?? 0) > DENSE_ROWS}
               // Once the words are read, the sets matter more: long
               // transcripts fold to a few lines (tap to read them all).
               clamp={phase === 'review' || phase === 'text'}
@@ -508,7 +515,7 @@ export function VoiceLogger({
 
           {(phase === 'review' || phase === 'text') && (
             <form
-              className="mt-4 flex items-center gap-2 short:mt-3"
+              className={`mt-4 flex items-center gap-2 ${(draft?.sets.length ?? 0) > DENSE_ROWS ? 'short:mt-2' : 'short:mt-3'}`}
               onSubmit={(e) => {
                 e.preventDefault();
                 submitTyped();
@@ -620,12 +627,15 @@ function Transcript({
   placeholder,
   dim,
   clamp,
+  tight = false,
 }: {
   text: string;
   placeholder: string;
   dim: boolean;
   /** Fold to a few lines with a fade; a tap shows it all. */
   clamp: boolean;
+  /** A long draft (a whole superset) follows: one line on short phones. */
+  tight?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [overflows, setOverflows] = useState(false);
@@ -645,7 +655,7 @@ function Transcript({
     <p
       ref={ref}
       className={`serif mt-4 text-[30px] leading-[1.18] text-text transition-opacity ${dim ? 'opacity-60' : ''} ${
-        folded ? 'line-clamp-3 short:line-clamp-2' : ''
+        folded ? `line-clamp-3 ${tight ? 'short:line-clamp-1' : 'short:line-clamp-2'}` : ''
       }`}
       style={fade ? { maskImage: fade, WebkitMaskImage: fade } : undefined}
       aria-live="polite"
@@ -746,7 +756,7 @@ function DraftView({
       {groups.map(({ ex, sets }) => {
         const shared = sharedCheck(sets, flags, ex.isCardio);
         return (
-          <div key={ex.id} className="mt-3 first:mt-0">
+          <div key={ex.id} className="mt-3 first:mt-0 short:mt-2">
             {showNames && <p className="lab mb-1 text-text">{ex.name}</p>}
             {shared && <p className="mb-1 text-[13px] font-semibold leading-snug text-warn">{shared.text}</p>}
             {sets.map((s, i) => (
@@ -754,6 +764,7 @@ function DraftView({
                 {i > 0 && <div className="hairline" />}
                 <DraftRow
                   row={s}
+                  dense={draft.sets.length > DENSE_ROWS}
                   isCardio={ex.isCardio}
                   replaces={ex.sets.find((x) => x.setNumber === s.setNumber) ?? null}
                   flag={flags.get(rowKey(s)) ?? null}
@@ -769,7 +780,7 @@ function DraftView({
       })}
 
       {notes > 0 && (
-        <div className={`space-y-1 ${groups.length ? 'mt-3 border-t border-white/[0.06] pt-2' : ''}`}>
+        <div className={`space-y-1 ${groups.length ? 'mt-3 border-t border-white/[0.06] pt-2 short:mt-2' : ''}`}>
           {draft.skips.map((s) => (
             <NoteRow
               key={`skip-${s.exerciseId}`}
@@ -846,6 +857,7 @@ function NoteRow({
 /** One parsed set. Tap a number to type over it; tap the unit to flip it. */
 function DraftRow({
   row,
+  dense,
   isCardio,
   replaces,
   flag,
@@ -855,6 +867,8 @@ function DraftRow({
   onRemove,
 }: {
   row: DraftSet;
+  /** Many rows: tighter on short phones. */
+  dense: boolean;
   isCardio: boolean;
   replaces: LoggedSet | null;
   /** An unconfirmed plausibility flag: amber, needs a tap before logging. */
@@ -868,7 +882,7 @@ function DraftRow({
   const problem = rowProblem(row, isCardio);
   const check = problem ? null : flag;
   return (
-    <div className="py-2">
+    <div className={dense ? 'py-2 short:py-1' : 'py-2'}>
       <div className="flex min-h-7 items-center gap-3">
         <span className="lab w-11 shrink-0 text-text">Set {row.setNumber}</span>
         <div className="num flex min-w-0 flex-1 items-baseline gap-1 text-[19px]">
