@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, type ReactNode } from 'react';
 
+import { useScrollLock } from './use-scroll-lock';
+
 /**
  * Bottom sheet on phones, centered dialog on larger screens — the shell
  * that PainModal/ReasonModal and the load-in confirm each re-implemented.
@@ -32,6 +34,9 @@ export function Sheet({
   children: ReactNode;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
+  // The page behind must not scroll while the sheet is up (iPhone drags
+  // otherwise move the screen underneath). The panel itself still scrolls.
+  useScrollLock();
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {

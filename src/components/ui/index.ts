@@ -10,3 +10,4 @@ export { Stat } from './stat';
 export { Field, TextareaField, inputClasses } from './field';
 export { Sheet } from './sheet';
 export { Toaster, toast, type ToastTone } from './toast';
+export { useScrollLock } from './use-scroll-lock';

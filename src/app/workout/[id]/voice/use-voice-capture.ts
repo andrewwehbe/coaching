@@ -8,7 +8,8 @@
  * recognition session on their own after a pause or a minute or so; when
  * that happens we start a new session and keep the words heard so far.
  * The one guard is IDLE_STOP_MS: a mic left open with nothing said for that
- * long closes itself.
+ * long closes itself. Leaving the app (hidden tab, locked phone) also ends
+ * the turn, keeping the words.
  *
  * Browser speech recognition is the only transcriber today; see
  * src/lib/voice/server-transcription.ts for the server-side hook.
@@ -252,6 +253,25 @@ export function useVoiceCapture(opts: {
   }, [openSession, stop]);
 
   useEffect(() => () => cancel(), [cancel]);
+
+  // App switched away or the phone locked mid-listen: end the turn and keep
+  // the words (they get read like any other turn), instead of the browser
+  // ending sessions in the background and us restarting the mic each time.
+  useEffect(() => {
+    const stopLive = () => {
+      if (recRef.current && !doneRef.current && !stoppingRef.current) stop();
+    };
+    const onHidden = () => {
+      if (document.visibilityState === 'hidden') stopLive();
+    };
+    const onPageHide = () => stopLive();
+    document.addEventListener('visibilitychange', onHidden);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onHidden);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [stop]);
 
   return { supported, status, text, problem, analyser, start, stop, cancel };
 }

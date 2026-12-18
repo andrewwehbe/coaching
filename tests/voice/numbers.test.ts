@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { normalizeSpokenNumbers, unglueFor } from '../../src/lib/voice/numbers';
+import { normalizeSpokenNumbers, readTypedNumber, unglueFor } from '../../src/lib/voice/numbers';
 
 describe('unglueFor', () => {
   it('splits "for" that speech recognition glued into the weight', () => {
@@ -18,5 +18,27 @@ describe('unglueFor', () => {
 
   it('runs inside normalizeSpokenNumbers', () => {
     expect(normalizeSpokenNumbers('72.547 then 7')).toContain('72.5 for 7');
+  });
+});
+
+describe('readTypedNumber', () => {
+  it('reads every keystroke that is already a number', () => {
+    expect(readTypedNumber('1')).toBe(1);
+    expect(readTypedNumber('102.')).toBe(102);
+    expect(readTypedNumber('102.5')).toBe(102.5);
+    expect(readTypedNumber('72,5')).toBe(72.5);
+    expect(readTypedNumber('-20')).toBe(-20);
+  });
+
+  it('rounds integer fields', () => {
+    expect(readTypedNumber('7.6', true)).toBe(8);
+  });
+
+  it('an empty box clears the value; half-typed text keeps the last one', () => {
+    expect(readTypedNumber('')).toBeNull();
+    expect(readTypedNumber(' ')).toBeNull();
+    expect(readTypedNumber('-')).toBeUndefined();
+    expect(readTypedNumber('.')).toBeUndefined();
+    expect(readTypedNumber('1.2.3')).toBeUndefined();
   });
 });

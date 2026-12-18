@@ -1043,7 +1043,7 @@ export function WorkoutSession({
             <button
               type="button"
               onClick={() => pendingVoiceRef.current?.revert()}
-              className="btn-glass h-9 rounded-full! px-4 text-sm text-primary-hi"
+              className="btn-glass h-11 rounded-full! px-5 text-sm text-primary-hi"
             >
               Undo
             </button>
@@ -1220,6 +1220,9 @@ function BigNumbers({
             className="num w-full bg-transparent leading-none text-text placeholder:text-white/20 focus:outline-none"
           />
         </div>
+        {/* Each toggle is 44px tall (padding offset by negative margin, so
+            the row looks and sits as before; reaches more down than up so
+            it never covers the bottom of the weight box). */}
         <div className="mt-2 flex items-center gap-3" role="group" aria-label="Unit">
           {(['kg', 'lb'] as const).map((u) => (
             <button
@@ -1227,7 +1230,7 @@ function BigNumbers({
               type="button"
               onClick={() => onPatch({ unit: u })}
               aria-pressed={draft.unit === u}
-              className={`lab py-1 transition-colors ${draft.unit === u ? 'text-primary-hi' : 'hover:text-text'}`}
+              className={`lab -mx-2 -mt-[7px] -mb-[15px] px-2 pt-[11px] pb-[19px] transition-colors ${draft.unit === u ? 'text-primary-hi' : 'hover:text-text'}`}
             >
               {u}
             </button>
@@ -1241,7 +1244,7 @@ function BigNumbers({
             aria-label={negative ? 'Make the weight positive' : 'Make the weight negative (counterweighted machine)'}
             aria-pressed={negative}
             title="Negative for counterweighted machines (e.g. pendulum, assisted pull-up)"
-            className={`lab py-1 transition-colors ${negative ? 'text-primary-hi' : 'hover:text-text'}`}
+            className={`lab -mx-2 -mt-[7px] -mb-[15px] px-2 pt-[11px] pb-[19px] transition-colors ${negative ? 'text-primary-hi' : 'hover:text-text'}`}
           >
             ±
           </button>

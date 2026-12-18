@@ -76,6 +76,9 @@ export function VoiceIntro() {
       title="New: log by voice"
       subtitle="Say your sets out loud. It fills them in, you check, tap Log."
       onClose={close}
+      // One-time card: a stray tap on the dimmed page must not mark it
+      // seen. Only "Got it" closes it.
+      dismissible={false}
       titleClassName="font-display text-[26px] leading-none text-text"
       panelClassName="space-y-3!"
     >

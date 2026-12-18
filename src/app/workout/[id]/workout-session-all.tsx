@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 
 import { SelfNoteCard } from './self-note-card';
 import { Button } from '@/components/ui';
@@ -472,13 +472,16 @@ function SetRow({
   onRemove: (() => void) | null;
   onApplyToAll: (() => void) | null;
 }) {
+  const weightId = useId();
+  // Padding with an equal negative margin: a 44px tall hit area, same look
+  // and layout. Reaches up more than down, clear of the captions below.
   const rowControls = (
     <div className="flex items-center gap-3">
       {onApplyToAll && (
         <button
           type="button"
           onClick={onApplyToAll}
-          className="text-[10px] uppercase tracking-[0.14em] text-primary-hi hover:text-primary transition-colors"
+          className="-mx-1.5 -mt-[19px] -mb-[10px] px-1.5 pt-[19px] pb-[10px] text-[10px] uppercase tracking-[0.14em] text-primary-hi hover:text-primary transition-colors"
           title="Copy this set's numbers to every set"
         >
           Apply to all
@@ -488,7 +491,7 @@ function SetRow({
         <button
           type="button"
           onClick={onRemove}
-          className="text-[10px] text-faint hover:text-danger transition-colors"
+          className="-mx-1.5 -mt-[19px] -mb-[10px] px-1.5 pt-[19px] pb-[10px] text-[10px] text-faint hover:text-danger transition-colors"
         >
           Remove
         </button>
@@ -522,8 +525,12 @@ function SetRow({
         {rowControls}
       </div>
       <div className="grid grid-cols-12 gap-2 items-end">
-        <label className="col-span-5">
-          <span className="text-[10px] uppercase tracking-wider text-faint">Weight</span>
+        {/* A div, not a <label>: a label wrapping the ± button "clicks" it
+            when the caption is tapped, flipping the weight negative. */}
+        <div className="col-span-5">
+          <label htmlFor={weightId} className="text-[10px] uppercase tracking-wider text-faint">
+            Weight
+          </label>
           <div className="mt-1 flex gap-1.5">
             <button
               type="button"
@@ -539,6 +546,7 @@ function SetRow({
               ±
             </button>
             <input
+              id={weightId}
               type="text"
               inputMode="decimal"
               value={row.weight}
@@ -546,7 +554,7 @@ function SetRow({
               className="w-full px-2 py-2 rounded-xl bg-surface border border-border focus:outline-none focus:border-primary/60 focus:ring-2 focus:ring-primary/20 text-base tabular-nums"
             />
           </div>
-        </label>
+        </div>
         <div className="col-span-2 flex flex-col">
           <span className="text-[10px] uppercase tracking-wider text-faint">Unit</span>
           <div className="mt-1 inline-flex rounded-xl border border-border bg-surface overflow-hidden">

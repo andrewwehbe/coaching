@@ -150,3 +150,17 @@ export function splitNumberSegments(text: string): Array<{ text: string; num: bo
   if (last < text.length) parts.push({ text: text.slice(last), num: false });
   return parts;
 }
+
+/**
+ * What a number typed into the review sheet means: null for an empty box,
+ * undefined while it is not a number yet ("-", "." mid-typing: keep the
+ * last good value), else the number (rounded for integer fields).
+ */
+export function readTypedNumber(text: string, integer?: boolean): number | null | undefined {
+  const t = text.trim().replace(',', '.');
+  if (t === '') return null;
+  if (!/\d/.test(t)) return undefined;
+  const n = Number(t);
+  if (!Number.isFinite(n)) return undefined;
+  return integer ? Math.round(n) : n;
+}

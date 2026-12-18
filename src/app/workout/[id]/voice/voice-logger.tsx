@@ -13,9 +13,10 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 
+import { useScrollLock } from '@/components/ui/use-scroll-lock';
 import { HOLD_THRESHOLD_MS, MAX_TRANSCRIPT_CHARS } from '@/lib/voice/config';
 import { parseLocally } from '@/lib/voice/local-parser';
-import { splitNumberSegments } from '@/lib/voice/numbers';
+import { readTypedNumber, splitNumberSegments } from '@/lib/voice/numbers';
 import { countLoggable, draftToSetBodies, rowProblem } from '@/lib/voice/payload';
 import { flagDraft, rowKey, rowSignature, type PlausibilityFlag } from '@/lib/voice/plausibility';
 import type { CtxSet, DraftSet, Unit, VoiceContext, VoiceDraft } from '@/lib/voice/types';
@@ -39,6 +40,9 @@ type Phase = 'listening' | 'thinking' | 'review' | 'text';
 
 /** The server gives Claude 25s; past this the phone reads it itself. */
 const PARSE_TIMEOUT_MS = 30_000;
+
+/** Mic presses this soon after the sheet closes are a double tap on Log. */
+const REOPEN_GUARD_MS = 500;
 
 /** Why the last turn was read on the phone instead of the server. */
 type DeviceReason = 'offline' | 'limited' | 'error';
@@ -145,6 +149,8 @@ export function VoiceLogger({
   }, [draft]);
   const reqRef = useRef(0);
   const openedAtRef = useRef(0);
+  const closedAtRef = useRef(0);
+  useScrollLock(open);
 
   const current = exercises.find((e) => e.id === currentId) ?? exercises[0];
   const kinds = useMemo(() => exercises.map((e) => ({ id: e.id, isCardio: e.isCardio })), [exercises]);
@@ -271,6 +277,7 @@ export function VoiceLogger({
   function close() {
     reqRef.current++;
     capture.cancel();
+    closedAtRef.current = Date.now();
     setOpen(false);
     draftRef.current = null;
     setDraft(null);
@@ -283,10 +290,22 @@ export function VoiceLogger({
   }
 
   function confirm() {
-    if (!draft || unconfirmed > 0) return;
-    onCommit(draft, { ids: [...turnsRef.current.ids], offline: [...turnsRef.current.offline] });
+    // The ref, not the render's `draft`: a number typed a moment ago must
+    // log as typed even if this tap arrives before the re-render.
+    const latest = draftRef.current;
+    if (!latest || unconfirmed > 0) return;
+    onCommit(latest, { ids: [...turnsRef.current.ids], offline: [...turnsRef.current.offline] });
     close();
   }
+
+  /** Every draft edit goes through here so draftRef is never behind. */
+  const updateDraft = (fn: (d: VoiceDraft) => VoiceDraft) => {
+    const d = draftRef.current;
+    if (!d) return;
+    const next = fn(d);
+    draftRef.current = next;
+    setDraft(next);
+  };
 
   function submitTyped() {
     const t = typed.trim();
@@ -296,22 +315,17 @@ export function VoiceLogger({
   }
 
   const patchSet = (key: string, patch: Partial<DraftSet>) => {
-    const row = draft?.sets.find((s) => rowKey(s) === key);
+    const row = draftRef.current?.sets.find((s) => rowKey(s) === key);
     // Editing a flagged row counts as checking it.
     if (row) setConfirmed((m) => new Map(m).set(key, rowSignature({ ...row, ...patch })));
-    setDraft((d) =>
-      d
-        ? {
-            ...d,
-            sets: d.sets.map((s) => (rowKey(s) === key ? { ...s, ...patch } : s)),
-            // A typed number answers the question about that set.
-            questions: d.questions.filter((q) => !(q.exerciseId && `${q.exerciseId}:${q.setNumber}` === key)),
-          }
-        : d,
-    );
+    updateDraft((d) => ({
+      ...d,
+      sets: d.sets.map((s) => (rowKey(s) === key ? { ...s, ...patch } : s)),
+      // A typed number answers the question about that set.
+      questions: d.questions.filter((q) => !(q.exerciseId && `${q.exerciseId}:${q.setNumber}` === key)),
+    }));
   };
-  const removeSet = (key: string) =>
-    setDraft((d) => (d ? { ...d, sets: d.sets.filter((s) => rowKey(s) !== key) } : d));
+  const removeSet = (key: string) => updateDraft((d) => ({ ...d, sets: d.sets.filter((s) => rowKey(s) !== key) }));
   const confirmRow = (row: DraftSet) => setConfirmed((m) => new Map(m).set(rowKey(row), rowSignature(row)));
 
   // Impossible-looking numbers (vs this exercise's history) need a tap first.
@@ -361,7 +375,9 @@ export function VoiceLogger({
           size={64}
           live={listening}
           disabledSpeech={capture.supported === false}
-          onStart={() => beginListening(false)}
+          // A quick second tap on "Log N sets" lands on this mic as it
+          // reappears: ignore presses right after the sheet closes.
+          onStart={() => (Date.now() - closedAtRef.current < REOPEN_GUARD_MS ? false : beginListening(false))}
           onStop={capture.stop}
         />
       </div>
@@ -377,11 +393,12 @@ export function VoiceLogger({
   return (
     <>
       <div
-        className="fixed inset-0 z-50 bg-bg/60 backdrop-blur-[3px] select-none [-webkit-touch-callout:none]"
+        className="fixed inset-0 z-50 touch-none bg-bg/60 backdrop-blur-[3px] select-none [-webkit-touch-callout:none]"
         onClick={() => {
-          // Ignore the release of the press that opened the sheet, and never
-          // drop a draft mid-listen by a stray tap.
-          if (phase === 'review' || phase === 'text') {
+          // Ignore the release of the press that opened the sheet. A stray
+          // tap never drops anything: not mid-listen, and not a parsed
+          // draft (Cancel is the way out of that).
+          if ((phase === 'review' || phase === 'text') && !draftRef.current) {
             if (Date.now() - openedAtRef.current > 600) close();
           }
         }}
@@ -421,9 +438,16 @@ export function VoiceLogger({
           {phase === 'listening' && (
             <div className="mt-8">
               <Waveform analyser={capture.analyser} active />
-              <p className="lab mt-3 text-center">
-                {capture.status === 'stopping' ? 'Got it' : 'Release or tap when done'}
-              </p>
+              {/* The floating mic is hidden under the sheet, so a tap-to-talk
+                  turn needs its own stop: this mic, live, stops and reads.
+                  Hold-to-talk still ends on release (the press that opened
+                  the sheet listens for it on the window). */}
+              <div className="mt-4 flex flex-col items-center gap-2">
+                <MicButton size={56} live={listening} onStart={() => false} onStop={capture.stop} label="Stop and read it" />
+                <p className="lab text-center">
+                  {capture.status === 'stopping' ? 'Got it' : 'Release, or tap the mic when done'}
+                </p>
+              </div>
             </div>
           )}
 
@@ -440,10 +464,8 @@ export function VoiceLogger({
               onConfirmRow={confirmRow}
               onPatch={patchSet}
               onRemove={removeSet}
-              onRemoveSkip={(id) =>
-                setDraft((d) => (d ? { ...d, skips: d.skips.filter((s) => s.exerciseId !== id) } : d))
-              }
-              onRemovePain={(i) => setDraft((d) => (d ? { ...d, pains: d.pains.filter((_, j) => j !== i) } : d))}
+              onRemoveSkip={(id) => updateDraft((d) => ({ ...d, skips: d.skips.filter((s) => s.exerciseId !== id) }))}
+              onRemovePain={(i) => updateDraft((d) => ({ ...d, pains: d.pains.filter((_, j) => j !== i) }))}
             />
           )}
 
@@ -682,7 +704,13 @@ function ActionRow({
         <p className={`text-sm font-semibold ${tone === 'warn' ? 'text-warn' : 'text-text'}`}>{title}</p>
         <p className="mt-0.5 text-sm text-muted">{detail}</p>
       </div>
-      <button type="button" onClick={onRemove} className="lab px-2 py-1 hover:text-text" aria-label={`Remove: ${title}`}>
+      {/* before: inset = a 44px tall hit area, same look. */}
+      <button
+        type="button"
+        onClick={onRemove}
+        className="lab relative px-2 py-1 hover:text-text before:absolute before:-inset-x-1 before:-inset-y-3"
+        aria-label={`Remove: ${title}`}
+      >
         Remove
       </button>
     </div>
@@ -722,23 +750,34 @@ function DraftRow({
             </>
           ) : (
             <>
-              <EditableNumber value={row.weight} label="weight" onChange={(v) => onPatch({ weight: v })} />
+              <EditableNumber
+                value={row.weight}
+                label="weight"
+                hitClassName="before:-left-3 before:-right-0.5"
+                onChange={(v) => onPatch({ weight: v })}
+              />
+              {/* Hit area 44px tall; sideways it only reaches over the gap
+                  and the "×", never over a number. */}
               <button
                 type="button"
                 onClick={() => onPatch({ unit: row.unit === 'kg' ? 'lb' : 'kg' })}
-                className="text-[15px] text-muted hover:text-text"
+                className="relative text-[15px] text-muted hover:text-text before:absolute before:-inset-y-3 before:-left-0.5 before:-right-2.5"
                 aria-label={`Unit ${row.unit}, tap to switch`}
               >
                 {row.unit}
               </button>
               <span className="px-0.5 text-muted">×</span>
-              <EditableNumber value={row.reps} label="reps" integer onChange={(v) => onPatch({ reps: v })} />
+              <EditableNumber
+                value={row.reps}
+                label="reps"
+                integer
+                hitClassName="before:-left-2.5 before:-right-5"
+                onChange={(v) => onPatch({ reps: v })}
+              />
             </>
           )}
         </div>
-        {problem ? (
-          <span className="chip chip-warn">{problem}</span>
-        ) : check ? (
+        {problem ? null : check ? (
           <button
             type="button"
             onClick={onConfirm}
@@ -754,15 +793,20 @@ function DraftRow({
             </svg>
           </span>
         )}
+        {/* 44px hit area that grows up, down and right (into the sheet's
+            padding), only a little left: "It's right" sits to the left. */}
         <button
           type="button"
           onClick={onRemove}
-          className="-mr-2 px-2 py-1 text-lg leading-none text-faint hover:text-danger"
+          className="relative -mr-2 px-2 py-1 text-lg leading-none text-faint hover:text-danger before:absolute before:-inset-y-3 before:-left-1.5 before:-right-3"
           aria-label={`Remove set ${row.setNumber}`}
         >
           ×
         </button>
       </div>
+      {/* Problems and checks read as a line under the row: a chip in the
+          row does not fit next to the numbers on a 375px phone. */}
+      {problem && <p className="mt-1 pl-14 text-xs font-semibold text-warn">{problem}</p>}
       {check && <p className="mt-1 pl-14 text-xs font-semibold text-warn">{check.reason}</p>}
       {(row.note || replaces) && (
         <p className="mt-1 pl-14 text-xs text-muted">
@@ -783,36 +827,43 @@ function EditableNumber({
   value,
   label,
   integer,
+  hitClassName = 'before:-inset-x-2',
   onChange,
 }: {
   value: number | null;
   label: string;
   integer?: boolean;
+  /** Sideways reach of the 44px-tall invisible hit area (before: insets). */
+  hitClassName?: string;
   onChange: (v: number | null) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState('');
+  const original = useRef<number | null>(null);
   if (editing) {
-    const commit = () => {
-      setEditing(false);
-      const t = text.trim().replace(',', '.');
-      if (t === '') return onChange(null);
-      const n = Number(t);
-      if (Number.isFinite(n)) onChange(integer ? Math.round(n) : n);
-    };
+    // Every valid keystroke goes straight into the draft: iPhone number
+    // pads have no Return key, and tapping Log may not blur this first.
+    // Leaving the box (blur, Enter) only ends editing.
     return (
       <input
         autoFocus
         inputMode={integer ? 'numeric' : 'decimal'}
         value={text}
         aria-label={label}
-        onChange={(e) => setText(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') commit();
-          if (e.key === 'Escape') setEditing(false);
+        onChange={(e) => {
+          setText(e.target.value);
+          const v = readTypedNumber(e.target.value, integer);
+          if (v !== undefined) onChange(v);
         }}
-        className="num w-[4.5ch] rounded-md border border-primary/50 bg-white/[0.06] px-1 text-[19px] text-text focus:outline-none select-text [-webkit-touch-callout:default]"
+        onBlur={() => setEditing(false)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') setEditing(false);
+          if (e.key === 'Escape') {
+            onChange(original.current);
+            setEditing(false);
+          }
+        }}
+        className="num w-[6ch] rounded-md border border-primary/50 bg-white/[0.06] px-1 text-[19px] text-text focus:outline-none select-text [-webkit-touch-callout:default]"
       />
     );
   }
@@ -820,10 +871,11 @@ function EditableNumber({
     <button
       type="button"
       onClick={() => {
+        original.current = value;
         setText(value == null ? '' : String(value));
         setEditing(true);
       }}
-      className={`rounded-md px-0.5 underline decoration-white/15 decoration-dotted underline-offset-4 hover:bg-white/[0.05] ${
+      className={`relative rounded-md px-0.5 underline decoration-white/15 decoration-dotted underline-offset-4 hover:bg-white/[0.05] before:absolute before:-inset-y-3 ${hitClassName} ${
         value == null ? 'text-warn' : 'text-text'
       }`}
       aria-label={`${label} ${value ?? 'missing'}, tap to edit`}

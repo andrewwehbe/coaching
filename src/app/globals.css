@@ -115,8 +115,10 @@ select {
 
 /* Keyboard focus must be visible everywhere. Inputs already carry their
    own focus ring classes; this covers buttons, links, and role=button,
-   which previously had none. :focus-visible keeps taps/clicks clean. */
-:focus-visible {
+   which previously had none. :focus-visible keeps taps/clicks clean.
+   Scoped to those: text inputs match :focus-visible on every tap, and this
+   unlayered rule would beat their focus:outline-none (a hard green box). */
+:where(button, a, [role="button"], summary):focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
   border-radius: 2px;
@@ -281,7 +283,11 @@ input[type="number"] {
     box-shadow: 0 10px 30px -8px rgba(34, 197, 94, 0.55);
     transition: background-color 150ms, box-shadow 150ms, opacity 150ms, transform 120ms;
   }
-  .btn-glow:hover { background: var(--primary-hi); }
+  /* Hover only where there is a real pointer: iPhone keeps :hover stuck on
+     the last tapped button. */
+  @media (hover: hover) {
+    .btn-glow:hover { background: var(--primary-hi); }
+  }
   .btn-glow:active { background: var(--primary-press); transform: scale(0.99); }
   .btn-glow:disabled { opacity: 0.4; box-shadow: none; }
 
@@ -297,7 +303,9 @@ input[type="number"] {
     font-weight: 600;
     transition: background-color 150ms, opacity 150ms;
   }
-  .btn-glass:hover { background: rgba(255, 255, 255, 0.08); }
+  @media (hover: hover) {
+    .btn-glass:hover { background: rgba(255, 255, 255, 0.08); }
+  }
   .btn-glass:active { background: rgba(255, 255, 255, 0.11); }
   .btn-glass:disabled { opacity: 0.35; }
 
