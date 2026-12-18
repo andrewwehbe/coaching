@@ -61,6 +61,11 @@ export type VoiceExercise = {
   logged: CtxSet[];
   /** Last session's sets for this exercise (same day, last completed workout). */
   lastTime: CtxSet[];
+  /**
+   * Superset group (0043). Two ADJACENT exercises with the same number are
+   * run as a pair; anything else is solo.
+   */
+  supersetGroup?: number | null;
 };
 
 export type VoiceContext = {

@@ -17,6 +17,7 @@ import {
   nextSetNumber,
   routeAfterLog,
   supersetPartnerIdx,
+  voiceRouteFrom,
 } from '@/lib/workout-flow';
 import type { DraftPain, DraftSkip, VoiceDraft } from '@/lib/voice/types';
 import { PrOverlay } from './pr-overlay';
@@ -580,7 +581,6 @@ export function WorkoutSession({
 
     const prevState = state;
     const prevIdx = currentIdx;
-    const prevCur = state[currentIdx];
     const skipIds = skips.map((s) => s.exerciseId);
     const painIds = [...new Set(pains.map((p) => p.exerciseId))];
 
@@ -593,17 +593,24 @@ export function WorkoutSession({
     // Where to go next, decided like a manual save: count the sets (never
     // trust a 'completed' status from the server, it comes with set 1), hand
     // a superset over to its partner, rest only between sets and rounds.
+    // A superset log can fill both halves at once ("pulldown 60 for 10, row
+    // 50 for 12"): route from the half that is furthest ahead.
     const cur = next[currentIdx];
-    const addedHere = bodies.some(
-      (b) => b.exerciseId === current.id && !prevCur.sets.some((s) => s.setNumber === b.setNumber),
-    );
+    const addedIdx = new Set<number>();
+    state.forEach((e, i) => {
+      if (bodies.some((b) => b.exerciseId === e.id && !e.sets.some((s) => s.setNumber === b.setNumber))) {
+        addedIdx.add(i);
+      }
+    });
+    const from = voiceRouteFrom(next, currentIdx, addedIdx);
     let idxAfter = currentIdx;
     let wantRest = false;
     if (cur && cur.logStatus === 'skipped') {
       idxAfter = nextOpenIdx(next, currentIdx, finished);
-    } else if (cur && addedHere) {
-      const curDone = cur.prescribedSets != null && cur.sets.length >= cur.prescribedSets;
-      const route = routeAfterLog(next, currentIdx, curDone, finished);
+    } else if (cur && from != null) {
+      const ex = next[from];
+      const fromDone = ex.prescribedSets != null && ex.sets.length >= ex.prescribedSets;
+      const route = routeAfterLog(next, from, fromDone, finished);
       idxAfter = route.idx;
       wantRest = route.rest;
     }

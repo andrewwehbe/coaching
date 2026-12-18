@@ -120,15 +120,55 @@ export function estimatePromptTokens(userMessage: string): number {
 
 type Detail = 'full' | 'near' | 'current';
 
+/**
+ * The current exercise's superset pair as [first, second] list indexes, or
+ * null when it is solo. Pairs are only ever adjacent rows with the same
+ * group (workout-flow.ts supersetPartnerIdx), so the partner is the row
+ * above or below.
+ */
+export function supersetPair(ctx: VoiceContext): [number, number] | null {
+  const i = ctx.exercises.findIndex((e) => e.id === ctx.currentExerciseId);
+  const g = ctx.exercises[i]?.supersetGroup;
+  if (i < 0 || g == null) return null;
+  for (const j of [i - 1, i + 1]) {
+    if (ctx.exercises[j]?.supersetGroup === g) return j < i ? [j, i] : [i, j];
+  }
+  return null;
+}
+
+/** Next set number on an exercise: highest done set + 1. */
+export const nextSetOf = (e: VoiceContext['exercises'][number]) =>
+  e.logged.reduce((m, s) => Math.max(m, s.setNumber), 0) + 1;
+
+/**
+ * Superset rules, only sent when the current exercise is in one (so solo
+ * workouts pay no tokens for them).
+ */
+function supersetLine(ctx: VoiceContext, pair: [number, number]): string {
+  const [a, b] = pair;
+  const cur = ctx.exercises.findIndex((e) => e.id === ctx.currentExerciseId);
+  const next = (i: number) => (i === cur ? ctx.currentSetNumber : nextSetOf(ctx.exercises[i]));
+  const [ra, rb] = [refFor(a), refFor(b)];
+  const order = cur === b ? `${rb}, ${ra}` : `${ra}, ${rb}`;
+  return (
+    `\nSuperset: ${ra} + ${rb}, both current (${ra} next set ${next(a)}, ${rb} next set ${next(b)}). ` +
+    `"First one"/"A1" = ${ra}, "second one"/"A2" = ${rb}. ` +
+    `Numbers with no exercise named alternate ${order}, one set each, each counting its own set numbers. ` +
+    `"3 rounds, 60 for 10 and 50 for 12" = 3 sets on each.`
+  );
+}
+
 function renderContext(ctx: VoiceContext, detail: Detail): string {
   const curIdx = ctx.exercises.findIndex((e) => e.id === ctx.currentExerciseId);
+  const pair = supersetPair(ctx);
   const lines = ctx.exercises.map((e, i) => {
     const rx =
       e.prescribedSets != null
         ? `${e.prescribedSets}x${e.repMin ?? '?'}${e.repMax != null && e.repMax !== e.repMin ? `-${e.repMax}` : ''}`
         : '-';
     const near = Math.abs(i - curIdx) <= 1;
-    const showHistory = detail === 'full' || (detail === 'near' && near) || i === curIdx;
+    const showHistory =
+      detail === 'full' || (detail === 'near' && near) || i === curIdx || (pair?.includes(i) ?? false);
     const kind = e.isCardio ? 'cardio' : e.unit;
     const base = `${refFor(i)}${i === curIdx ? '*' : ''} ${e.name} | ${rx} | ${kind}`;
     if (!showHistory) return `${base} | done ${e.logged.length}`;
@@ -164,12 +204,14 @@ function renderDraft(draft: VoiceDraft, ctx: VoiceContext): string {
 export function buildUserMessage(ctx: VoiceContext, transcript: string, draft?: VoiceDraft | null): string {
   const cur = ctx.exercises.findIndex((e) => e.id === ctx.currentExerciseId);
   const curRef = cur >= 0 ? refFor(cur) : 'none';
+  const pair = supersetPair(ctx);
   let msg = '';
   for (const detail of ['full', 'near', 'current'] as Detail[]) {
     msg =
       `Exercises (ref | name | sets x reps | unit | done this session set:weight x reps | last time):\n` +
       renderContext(ctx, detail) +
       `\nCurrent: ${curRef}, next set ${ctx.currentSetNumber}.` +
+      (pair ? supersetLine(ctx, pair) : '') +
       (draft && (draft.sets.length || draft.skips.length || draft.pains.length)
         ? `\nCurrent draft: ${renderDraft(draft, ctx)}`
         : '') +

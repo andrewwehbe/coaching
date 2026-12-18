@@ -13,10 +13,14 @@
  *   "minus 20 for 10"           negative load (counterweighted machine)
  *   "bodyweight for 12"         no added weight = 0
  *
- * It only ever touches the current exercise. Anything it cannot read
+ *   "pulldown 60 for 10, row 50 for 12"   both halves of a superset
+ *
+ * It only touches the current exercise, or on a superset the current pair
+ * when the other half is named. Anything it cannot read
  * becomes a question rather than a guess. Client-safe (no server imports):
  * the review sheet runs it on the phone when there is no signal.
  */
+import { supersetPartnerIdx } from '../workout-flow';
 import { normalizeSpokenNumbers } from './numbers';
 import type { DraftPain, DraftSet, Unit, VoiceContext, VoiceDraft, VoiceExercise } from './types';
 
@@ -70,6 +74,51 @@ export function normalizeLoadWords(text: string): string {
 
 function currentExercise(ctx: VoiceContext): VoiceExercise | undefined {
   return ctx.exercises.find((e) => e.id === ctx.currentExerciseId);
+}
+
+/** Words too generic to tell two exercises apart. */
+const GENERIC_WORDS = new Set([
+  'seated', 'standing', 'cable', 'machine', 'dumbbell', 'barbell', 'incline', 'decline',
+  'single', 'arm', 'leg', 'the', 'and', 'with', 'smith', 'close', 'wide', 'grip',
+]);
+
+/** The name words that point at one exercise ("pulldown", "row"), singular. */
+function nameWords(ex: VoiceExercise, other: VoiceExercise): string[] {
+  const words = (e: VoiceExercise) =>
+    e.name.toLowerCase().split(/[^a-z]+/).filter((w) => w.length >= 3 && !GENERIC_WORDS.has(w)).map((w) => w.replace(/s$/, ''));
+  const theirs = new Set(words(other));
+  return words(ex).filter((w) => !theirs.has(w));
+}
+
+/**
+ * Superset talk split per half: "pulldown 60 for 10, row 50 for 12" or
+ * "first one 60 for 10, second one 50 for 12" / "A1 ..., A2 ...". Each
+ * marker hands the words after it to that half. Null unless BOTH halves are
+ * pointed at; then anything before the first marker goes to the current one.
+ */
+export function splitSuperset(
+  text: string,
+  a: VoiceExercise,
+  b: VoiceExercise,
+  currentId: string,
+): Array<{ ex: VoiceExercise; text: string }> | null {
+  // Name words are plain a-z (nameWords), so they need no escaping.
+  const pattern = (ws: string[], extra: string) =>
+    new RegExp(`\\b(?:${[...ws.map((w) => `${w}s?`), extra].join('|')})\\b`, 'g');
+  const marks: Array<{ at: number; end: number; ex: VoiceExercise }> = [];
+  for (const [ex, re] of [
+    [a, pattern(nameWords(a, b), '(?<!copy the |same as the )first (?:one|1)|a ?1')],
+    [b, pattern(nameWords(b, a), '(?<!copy the |same as the )second (?:one|1)|a ?2')],
+  ] as const) {
+    for (const m of text.matchAll(re)) marks.push({ at: m.index!, end: m.index! + m[0].length, ex });
+  }
+  if (!marks.some((m) => m.ex === a) || !marks.some((m) => m.ex === b)) return null;
+  marks.sort((x, y) => x.at - y.at);
+  const out: Array<{ ex: VoiceExercise; text: string }> = [];
+  const lead = text.slice(0, marks[0].at);
+  if (/\d/.test(lead)) out.push({ ex: currentId === b.id ? b : a, text: lead });
+  marks.forEach((m, i) => out.push({ ex: m.ex, text: text.slice(m.end, marks[i + 1]?.at ?? text.length) }));
+  return out;
 }
 
 /** "knee pain" / "my knee hurt" / "hurt my back" -> "Knee pain", else "Pain". */
@@ -347,6 +396,45 @@ export function parseLocally(
       };
     }
     return draft ? mergeDraft(draft, { ...empty, sets: rows }) : { ...empty, sets: rows };
+  }
+
+  // Superset: both halves named in one go = sets on each half.
+  const curIdx = ctx.exercises.indexOf(ex);
+  const partnerIdx = supersetPartnerIdx(ctx.exercises, curIdx);
+  const pairParts =
+    partnerIdx == null
+      ? null
+      : splitSuperset(
+          text,
+          ctx.exercises[Math.min(curIdx, partnerIdx)],
+          ctx.exercises[Math.max(curIdx, partnerIdx)],
+          ex.id,
+        );
+  if (pairParts) {
+    const rows: DraftSet[] = [];
+    const pains: DraftPain[] = [];
+    for (const half of [ex, ctx.exercises[partnerIdx!]]) {
+      const said = pairParts.filter((p) => p.ex === half).map((p) => p.text).join('. ');
+      if (!said.trim()) continue;
+      const start =
+        half === ex ? ctx.currentSetNumber : half.logged.reduce((m, s) => Math.max(m, s.setNumber), 0) + 1;
+      const got = parseSets(said, half, start, (draft?.sets ?? []).filter((r) => r.exerciseId === half.id));
+      rows.push(...got.rows);
+      pains.push(...got.pains);
+    }
+    if (rows.length || pains.length) {
+      const found: VoiceDraft = { ...empty, sets: rows, pains };
+      const merged = draft ? mergeDraft(draft, found) : found;
+      const kinds = new Map(ctx.exercises.map((e) => [e.id, e.isCardio]));
+      const questions = merged.sets
+        .filter((r) => !kinds.get(r.exerciseId) && (r.weight == null || r.reps == null))
+        .map((r) => ({
+          exerciseId: r.exerciseId,
+          setNumber: r.setNumber,
+          text: r.weight == null ? `What weight for set ${r.setNumber}?` : `How many reps for set ${r.setNumber}?`,
+        }));
+      return { ...merged, questions };
+    }
   }
 
   const { rows, pains } = parseSets(text, ex, ctx.currentSetNumber, draft?.sets ?? []);

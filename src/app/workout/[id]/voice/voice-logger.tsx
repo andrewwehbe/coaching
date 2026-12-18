@@ -30,6 +30,7 @@ import { countLoggable, draftToSetBodies, rowProblem } from '@/lib/voice/payload
 import { flagDraft, rowKey, rowSignature, type PlausibilityFlag } from '@/lib/voice/plausibility';
 import type { CtxSet, DraftSet, Unit, VoiceContext, VoiceDraft } from '@/lib/voice/types';
 import type { LoggedSet } from '../shared';
+import { supersetPartnerIdx } from '@/lib/workout-flow';
 import { useVoiceCapture } from './use-voice-capture';
 import { Waveform } from './waveform';
 
@@ -41,6 +42,7 @@ export type VoiceExercise = {
   repMin: number | null;
   repMax: number | null;
   isCardio: boolean;
+  supersetGroup?: number | null;
   sets: LoggedSet[];
   priorSets: LoggedSet[];
 };
@@ -115,6 +117,7 @@ function buildContext(
         unit,
         logged,
         lastTime,
+        supersetGroup: e.supersetGroup ?? null,
       };
     }),
   };
@@ -167,6 +170,14 @@ export function VoiceLogger({
   useScrollLock(open);
 
   const current = exercises.find((e) => e.id === currentId) ?? exercises[0];
+  // A superset is logged as a pair, so the sheet names both halves.
+  const sheetName = useMemo(() => {
+    const i = exercises.indexOf(current);
+    const pair = supersetPartnerIdx(exercises, i);
+    if (pair == null) return current?.name ?? '';
+    const [a, b] = pair < i ? [exercises[pair], current] : [current, exercises[pair]];
+    return `${a.name} + ${b.name}`;
+  }, [exercises, current]);
   const kinds = useMemo(() => exercises.map((e) => ({ id: e.id, isCardio: e.isCardio })), [exercises]);
 
   const parse = useCallback(
@@ -426,7 +437,7 @@ export function VoiceLogger({
       <section
         role="dialog"
         aria-modal="true"
-        aria-label={`Voice log for ${current?.name ?? 'this exercise'}`}
+        aria-label={`Voice log for ${sheetName || 'this exercise'}`}
         className="glass-sheet sheet-rise fixed inset-x-2.5 z-50 mx-auto flex max-w-md flex-col overflow-hidden select-none [-webkit-touch-callout:none]"
         style={{
           // Floats above the home indicator; never taller than the space
@@ -439,7 +450,7 @@ export function VoiceLogger({
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pt-6 pb-4 short:pt-5">
           <SheetHeader
             phase={phase}
-            name={current?.name ?? ''}
+            name={sheetName}
             isFix={isFixTurn}
             simpleMode={phase === 'review' ? deviceReason : null}
           />
@@ -719,7 +730,12 @@ function DraftView({
   const groups = exercises
     .map((e) => ({ ex: e, sets: draft.sets.filter((s) => s.exerciseId === e.id).sort((a, b) => a.setNumber - b.setNumber) }))
     .filter((g) => g.sets.length > 0);
-  const showNames = groups.length > 1 || groups.some((g) => g.ex.id !== currentId);
+  // Names whenever anything in the draft is not the current exercise (a
+  // superset's second half, a pain on the partner), so nothing is ambiguous.
+  const showNames =
+    groups.length > 1 ||
+    groups.some((g) => g.ex.id !== currentId) ||
+    draft.pains.some((p) => p.exerciseId !== currentId);
   const nameOf = (id: string | null) => exercises.find((e) => e.id === id)?.name ?? '';
   const nothing =
     groups.length === 0 && draft.skips.length === 0 && draft.pains.length === 0 && draft.questions.length === 0;

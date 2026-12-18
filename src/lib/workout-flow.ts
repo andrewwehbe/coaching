@@ -53,7 +53,10 @@ export function nextOpenIdx<T>(list: T[], fromIdx: number, finished: (e: T) => b
  * ever adjacent pairs (the editor enforces it, the save route re-validates
  * it), so the partner is the row above or below. Anything else is solo.
  */
-export function supersetPartnerIdx(list: FlowExercise[], idx: number): number | null {
+export function supersetPartnerIdx(
+  list: ReadonlyArray<Pick<FlowExercise, 'supersetGroup'>>,
+  idx: number,
+): number | null {
   const me = list[idx];
   if (!me || me.supersetGroup == null) return null;
   for (const j of [idx - 1, idx + 1]) {
@@ -100,4 +103,25 @@ export function routeAfterLog<T extends FlowExercise>(
   const nextRound = !doneAt(lo) ? lo : !doneAt(hi) ? hi : null;
   if (nextRound != null) return { idx: nextRound, rest: true };
   return { idx: nextOpenIdx(next, idx, finished), rest: false };
+}
+
+/**
+ * Which exercise a VOICE log should be routed from. One voice log can add
+ * sets to both halves of a superset ("pulldown 60 for 10, row 50 for 12"),
+ * so routing from the current exercise alone can rest when the partner
+ * still owes a set, or hand over when the round is already closed. Route
+ * from the half that is furthest ahead instead: routeAfterLog then sends
+ * the client to the half that is behind, or rests when the round is even.
+ * Null = nothing new on the current exercise or its partner (stay put).
+ */
+export function voiceRouteFrom(
+  next: FlowExercise[],
+  idx: number,
+  addedIdx: ReadonlySet<number>,
+): number | null {
+  const partnerIdx = supersetPartnerIdx(next, idx);
+  if (partnerIdx == null || !addedIdx.has(partnerIdx)) return addedIdx.has(idx) ? idx : null;
+  const mine = next[idx]?.sets.length ?? 0;
+  const theirs = next[partnerIdx]?.sets.length ?? 0;
+  return theirs > mine ? partnerIdx : idx;
 }

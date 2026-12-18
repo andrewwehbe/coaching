@@ -42,7 +42,7 @@ export async function loadVoiceContext(
   const [{ data: exercises }, { data: logs }, { data: prior }] = await Promise.all([
     supa
       .from('exercises')
-      .select('id, position, name, name_key, prescribed_sets, rep_min, rep_max, is_cardio')
+      .select('id, position, name, name_key, prescribed_sets, rep_min, rep_max, is_cardio, superset_group')
       .eq('day_id', ctx.workout.dayId)
       .is('archived_at', null)
       .order('position'),
@@ -113,6 +113,7 @@ export async function loadVoiceContext(
       unit,
       logged,
       lastTime,
+      supersetGroup: (e.superset_group as number | null) ?? null,
     };
   });
 

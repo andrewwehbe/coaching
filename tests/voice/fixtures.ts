@@ -49,3 +49,50 @@ export function legsDay(overrides: Partial<VoiceContext> = {}): VoiceContext {
     ...overrides,
   };
 }
+
+export const DEADLIFT = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+export const PULLDOWN = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+export const ROW = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+export const CURL_DB = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+
+/**
+ * Back day: deadlift done, then Lat Pulldown + Seated Cable Row as a
+ * superset (group 1), current = Lat Pulldown set 1, curls after.
+ */
+export function backDay(overrides: Partial<VoiceContext> = {}): VoiceContext {
+  return {
+    currentExerciseId: PULLDOWN,
+    currentSetNumber: 1,
+    exercises: [
+      {
+        id: DEADLIFT, name: 'Deadlift', position: 1, prescribedSets: 3, repMin: 5, repMax: 5,
+        isCardio: false, unit: 'kg', supersetGroup: null,
+        logged: [1, 2, 3].map((n) => ({ setNumber: n, weight: 140, unit: 'kg' as const, reps: 5 })),
+        lastTime: [1, 2, 3].map((n) => ({ setNumber: n, weight: 135, unit: 'kg' as const, reps: 5 })),
+      },
+      {
+        id: PULLDOWN, name: 'Lat Pulldown', position: 2, prescribedSets: 3, repMin: 8, repMax: 10,
+        isCardio: false, unit: 'kg', supersetGroup: 1, logged: [],
+        lastTime: [
+          { setNumber: 1, weight: 60, unit: 'kg', reps: 10 },
+          { setNumber: 2, weight: 60, unit: 'kg', reps: 9 },
+          { setNumber: 3, weight: 60, unit: 'kg', reps: 8 },
+        ],
+      },
+      {
+        id: ROW, name: 'Seated Cable Row', position: 3, prescribedSets: 3, repMin: 10, repMax: 12,
+        isCardio: false, unit: 'kg', supersetGroup: 1, logged: [],
+        lastTime: [
+          { setNumber: 1, weight: 50, unit: 'kg', reps: 12 },
+          { setNumber: 2, weight: 50, unit: 'kg', reps: 11 },
+          { setNumber: 3, weight: 50, unit: 'kg', reps: 10 },
+        ],
+      },
+      {
+        id: CURL_DB, name: 'Dumbbell Curl', position: 4, prescribedSets: 3, repMin: 10, repMax: 12,
+        isCardio: false, unit: 'kg', supersetGroup: null, logged: [], lastTime: [],
+      },
+    ],
+    ...overrides,
+  };
+}

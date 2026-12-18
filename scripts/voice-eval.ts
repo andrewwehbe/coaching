@@ -4,8 +4,8 @@
  *   npm run voice-eval            real Haiku + local baseline
  *   npm run voice-eval -- --local local parser only (no API calls)
  *
- * 55 realistic utterances against a fixed legs-day context (no database),
- * each with the exact draft we expect. A case passes when the sets match
+ * 63 realistic utterances against fixed legs-day and back-day (superset)
+ * contexts (no database), each with the exact draft we expect. A case passes when the sets match
  * exactly (exercise, set number, weight, unit, reps, minutes), skips and
  * pain flags match (including the pain's set number, or null for the
  * whole exercise), pain notes are short labels, set notes are short, any
@@ -17,11 +17,14 @@ import { config } from 'dotenv';
 import { parseWithClaude } from '../src/lib/voice/claude-parser';
 import { parseLocally } from '../src/lib/voice/local-parser';
 import type { VoiceContext, VoiceDraft, VoiceExercise } from '../src/lib/voice/types';
-import { CALVES, CURL, HACK, LEG_EXT, legsDay, TREAD } from '../tests/voice/fixtures';
+import { backDay, CALVES, CURL, CURL_DB, DEADLIFT, HACK, LEG_EXT, legsDay, PULLDOWN, ROW, TREAD } from '../tests/voice/fixtures';
 
 config({ path: '.env.local', quiet: true });
 
-const NAMES: Record<string, string> = { LE: LEG_EXT, H: HACK, C: CURL, CA: CALVES, T: TREAD };
+const NAMES: Record<string, string> = {
+  LE: LEG_EXT, H: HACK, C: CURL, CA: CALVES, T: TREAD,
+  DL: DEADLIFT, LP: PULLDOWN, R: ROW, DC: CURL_DB,
+};
 const NAME_OF = Object.fromEntries(Object.entries(NAMES).map(([k, v]) => [v, k]));
 
 /** [exercise, set, weight, unit, reps] or [exercise, set, 'min', minutes] */
@@ -50,6 +53,10 @@ type Case = {
   orSets?: ExpSet[];
   /** Overrides on the current exercise (name, history), applied last. */
   patch?: Partial<VoiceExercise>;
+  /** Back day (Lat Pulldown + Seated Cable Row superset, on pulldown set 1) instead of legs. */
+  back?: boolean;
+  /** Back day: sets already done this session, by exercise. */
+  done?: Partial<Record<string, ExpSet[]>>;
 };
 
 const CASES: Case[] = [
@@ -162,10 +169,41 @@ const CASES: Case[] = [
   { name: 'all three sets of leg extension redone',
     said: 'leg extension was 110 for 8, 8, and 6',
     sets: [['LE', 1, 110, 'kg', 8], ['LE', 2, 110, 'kg', 8], ['LE', 3, 110, 'kg', 6]] },
+  // ---- supersets (back day: Lat Pulldown + Seated Cable Row, 2026-12-18) ----
+  // Andrew: "I can say this exercise and this exercise, and it'll save to both."
+  { name: 'superset: both by name', back: true, said: 'pulldown 60 for 10, row 50 for 12',
+    sets: [['LP', 1, 60, 'kg', 10], ['R', 1, 50, 'kg', 12]] },
+  { name: 'superset: first one, second one', back: true, said: 'first one 60 for 10, second one 50 for 12',
+    sets: [['LP', 1, 60, 'kg', 10], ['R', 1, 50, 'kg', 12]] },
+  { name: 'superset: A1 A2', back: true, said: 'A1 60 for 10, A2 50 for 12',
+    sets: [['LP', 1, 60, 'kg', 10], ['R', 1, 50, 'kg', 12]] },
+  { name: 'superset: both for 3 rounds', back: true, said: 'both for 3 rounds, 60 for 10 and 50 for 12',
+    sets: [['LP', 1, 60, 'kg', 10], ['LP', 2, 60, 'kg', 10], ['LP', 3, 60, 'kg', 10],
+      ['R', 1, 50, 'kg', 12], ['R', 2, 50, 'kg', 12], ['R', 3, 50, 'kg', 12]] },
+  { name: 'superset: whole superset at once', back: true,
+    said: 'did the superset: pulldown 60 10 10 8, rows 50 12 12 10',
+    sets: [['LP', 1, 60, 'kg', 10], ['LP', 2, 60, 'kg', 10], ['LP', 3, 60, 'kg', 8],
+      ['R', 1, 50, 'kg', 12], ['R', 2, 50, 'kg', 12], ['R', 3, 50, 'kg', 10]] },
+  { name: 'superset: pain on the second exercise', back: true,
+    said: 'pulldown 60 for 10, row 50 for 12, my lower back was tight on the rows',
+    sets: [['LP', 1, 60, 'kg', 10], ['R', 1, 50, 'kg', 12]], pains: [['R', 1]], painNoteHas: 'back' },
+  { name: 'superset: round 2, no names', back: true, currentSet: 2,
+    done: { LP: [['LP', 1, 60, 'kg', 10]], R: [['R', 1, 50, 'kg', 12]] },
+    said: '60 for 9 and 50 for 11',
+    sets: [['LP', 2, 60, 'kg', 9], ['R', 2, 50, 'kg', 11]] },
+  { name: 'superset: on the row, one set', back: true, current: 'R', currentSet: 2,
+    done: { LP: [['LP', 1, 60, 'kg', 10], ['LP', 2, 60, 'kg', 9]], R: [['R', 1, 50, 'kg', 12]] },
+    said: '50 for 11', sets: [['R', 2, 50, 'kg', 11]] },
 ];
 
 function contextFor(c: Case): VoiceContext {
-  const base = legsDay();
+  const base = c.back ? backDay() : legsDay();
+  if (c.done) {
+    base.exercises = base.exercises.map((e) => {
+      const d = c.done?.[NAME_OF[e.id]];
+      return d ? { ...e, logged: toDraft(d).sets.map((s) => ({ setNumber: s.setNumber, weight: s.weight, unit: s.unit, reps: s.reps })) } : e;
+    });
+  }
   if (c.fresh) {
     base.exercises = base.exercises.map((e) => (e.id === HACK ? { ...e, logged: [] } : e));
     base.currentSetNumber = 1;
@@ -260,8 +298,21 @@ async function main() {
 
     if (claudeError) continue;
     try {
-      const t = Date.now();
-      const r = await parseWithClaude(c.said, ctx, draft);
+      // A hung request (weak network) is retried, never graded: only the
+      // model's answers count.
+      let r: Awaited<ReturnType<typeof parseWithClaude>> | null = null;
+      let t = Date.now();
+      for (let attempt = 1; !r; attempt++) {
+        t = Date.now();
+        try {
+          r = await parseWithClaude(c.said, ctx, draft);
+        } catch (err) {
+          const msg = String((err as Error).message);
+          if (attempt >= 4 || !/timed out|connection|ECONNRESET|ENOTFOUND|socket/i.test(msg)) throw err;
+          process.stdout.write('~');
+          await new Promise((res) => setTimeout(res, 3000));
+        }
+      }
       ms += Date.now() - t;
       calls++;
       inTok += r.usage.inputTokens;
