@@ -11,6 +11,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
+  useCallback,
   useEffect,
   useState,
   type ButtonHTMLAttributes,
@@ -21,7 +22,13 @@ import {
 
 import { OfflineBanner } from '@/components/offline-banner';
 import { Button, Sheet, TextareaField, toast } from '@/components/ui';
-import { enqueueAndSend, flushQueue, nextHoldExpiry, pendingCount } from '@/lib/offline-queue';
+import {
+  QUEUE_CHANGED_EVENT,
+  enqueueAndSend,
+  flushQueue,
+  nextHoldExpiry,
+  pendingCount,
+} from '@/lib/offline-queue';
 import { useWorkoutHome } from './home-context';
 
 export type LoggedSet = {
@@ -114,12 +121,17 @@ export function describeSet(s: LoggedSet, isCardio: boolean): string {
 
 /**
  * Online/offline tracking + queued-write flushing. Flushes on mount and on
- * regaining connectivity; polls the pending count so the banner stays live.
+ * regaining connectivity. The pending count refreshes on every queue write
+ * (a send, a flush, an undo), after each flush, and on a slow poll as a
+ * backstop (a hold window ending changes the count with no write).
  */
-export function useOfflineSync(): { online: boolean; pending: number } {
+export function useOfflineSync(): { online: boolean; pending: number; refreshPending: () => void } {
   const router = useRouter();
   const [pending, setPending] = useState(0);
   const [online, setOnline] = useState(true);
+  const refreshPending = useCallback(() => {
+    void pendingCount().then(setPending);
+  }, []);
 
   useEffect(() => {
     setOnline(typeof navigator === 'undefined' ? true : navigator.onLine);
@@ -148,8 +160,10 @@ export function useOfflineSync(): { online: boolean; pending: number } {
       void flush();
     };
     const onOffline = () => setOnline(false);
+    const onQueue = () => void refresh();
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
+    window.addEventListener(QUEUE_CHANGED_EVENT, onQueue);
     const interval = window.setInterval(() => {
       void refresh();
     }, 4000);
@@ -157,12 +171,13 @@ export function useOfflineSync(): { online: boolean; pending: number } {
       cancelled = true;
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
+      window.removeEventListener(QUEUE_CHANGED_EVENT, onQueue);
       window.clearInterval(interval);
       if (holdTimer != null) window.clearTimeout(holdTimer);
     };
   }, [router]);
 
-  return { online, pending };
+  return { online, pending, refreshPending };
 }
 
 /**

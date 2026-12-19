@@ -93,6 +93,29 @@ describe('held writes (undo window)', () => {
     expect(sent).toHaveLength(2);
   });
 
+  it('a flush never re-sends a write sendHeld sent while the flush was busy (no double push)', async () => {
+    await q.enqueueHeld('/set', { setNumber: 1 }, Date.now() - 1);
+    const b = await q.enqueueHeld('/voice/logged', { final: {} }, Date.now() - 1);
+    // The first request of the flush hangs until we let it go.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: { body: string }) => {
+        sent.push({ url, body: JSON.parse(init.body) });
+        if (url === '/set') await gate;
+        return new Response('{}', { status: 200 });
+      }),
+    );
+    const flushing = q.flushQueue(); // snapshot holds both writes
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect((await q.sendHeld(b)).status).toBe(200); // the page sends it itself
+    release();
+    await flushing;
+    expect(sent.map((s) => s.url)).toEqual(['/set', '/voice/logged']);
+    expect(await q.pendingCount()).toBe(0);
+  });
+
   it('a write already sent (or cancelled) answers 202 and is not sent again', async () => {
     const w = await q.enqueueHeld('/set', { setNumber: 2 }, soon());
     await q.cancelHeld([w]);

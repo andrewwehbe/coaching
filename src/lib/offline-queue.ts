@@ -31,6 +31,23 @@ const claimed = new Set<number>();
 
 const isHeld = (r: QueuedRequest, now = Date.now()) => r.holdUntil != null && r.holdUntil > now;
 
+/**
+ * Fired on window after every queue write (add, send, drop, release), so
+ * the "Syncing N pending sets" count refreshes at once instead of on its
+ * next poll.
+ */
+export const QUEUE_CHANGED_EVENT = 'coaching:queue-changed';
+
+function notifyChanged(): void {
+  try {
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new Event(QUEUE_CHANGED_EVENT));
+    }
+  } catch {
+    /* no window (tests, workers) */
+  }
+}
+
 let dbPromise: Promise<IDBDatabase> | null = null;
 
 function openDb(): Promise<IDBDatabase> {
@@ -69,13 +86,15 @@ async function withStore<T>(
 }
 
 async function add(req: QueuedRequest): Promise<number> {
-  return withStore('readwrite', (store) => {
+  const id = await withStore('readwrite', (store) => {
     return new Promise<number>((resolve, reject) => {
       const r = store.add(req);
       r.onsuccess = () => resolve(r.result as number);
       r.onerror = () => reject(r.error);
     });
   });
+  notifyChanged();
+  return id;
 }
 
 async function listAll(): Promise<QueuedRequest[]> {
@@ -99,23 +118,25 @@ async function getOne(id: number): Promise<QueuedRequest | undefined> {
 }
 
 async function put(req: QueuedRequest): Promise<void> {
-  return withStore('readwrite', (store) => {
+  await withStore('readwrite', (store) => {
     return new Promise<void>((resolve, reject) => {
       const r = store.put(req);
       r.onsuccess = () => resolve();
       r.onerror = () => reject(r.error);
     });
   });
+  notifyChanged();
 }
 
 async function remove(id: number): Promise<void> {
-  return withStore('readwrite', (store) => {
+  await withStore('readwrite', (store) => {
     return new Promise<void>((resolve, reject) => {
       const r = store.delete(id);
       r.onsuccess = () => resolve();
       r.onerror = () => reject(r.error);
     });
   });
+  notifyChanged();
 }
 
 export async function pendingCount(): Promise<number> {
@@ -194,6 +215,16 @@ export async function flushQueue(): Promise<number> {
     if (item.id == null || claimed.has(item.id) || isHeld(item, now)) continue;
     claimed.add(item.id);
     try {
+      // The list is a snapshot: while this flush awaited earlier items,
+      // sendHeld (or another flush) may have sent and removed this one.
+      // Re-read it after claiming; gone = already sent, never send twice.
+      let fresh: QueuedRequest | undefined;
+      try {
+        fresh = await getOne(item.id);
+      } catch {
+        continue;
+      }
+      if (!fresh || isHeld(fresh)) continue;
       const res = await fetch(item.url, {
         method: 'POST',
         headers: {

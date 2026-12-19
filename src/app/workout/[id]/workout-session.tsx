@@ -8,9 +8,16 @@ import { RestTimer } from '@/components/rest-timer';
 import { Button, TextareaField, toast } from '@/components/ui';
 import { cancelHeld, enqueueAndSend, enqueueHeld, sendHeld, type HeldWrite } from '@/lib/offline-queue';
 import { MAX_VIDEO_BYTES } from '@/lib/config';
+import { applyClosed, readClosed, rememberClosed } from '@/lib/closed-exercises';
 import { toggleWeightSign } from '@/lib/weight';
 import { UNDO_WINDOW_MS, voiceLoggingEnabled } from '@/lib/voice/config';
-import { applyBodiesToState, draftToSetBodies, revertVoiceBodies, type SetBody } from '@/lib/voice/payload';
+import {
+  applyBodiesToState,
+  draftToSetBodies,
+  revertVoiceBodies,
+  toFinalSets,
+  type SetBody,
+} from '@/lib/voice/payload';
 import {
   isExerciseFinished,
   nextOpenIdx,
@@ -167,7 +174,7 @@ export function WorkoutSession({
   const [resting, setResting] = useState(false);
   const [modal, setModal] = useState<ModalState>({ kind: 'none' });
   const [prMessage, setPrMessage] = useState<string | null>(null);
-  const { online, pending } = useOfflineSync();
+  const { online, pending, refreshPending } = useOfflineSync();
 
   // Track the visible exercise as state so the client can jump around with
   // Prev/Next. Starts at the first unfinished one (a refresh mid-exercise
@@ -177,6 +184,22 @@ export function WorkoutSession({
     const i = exercises.findIndex((e) => !isExerciseFinished(e, bestMode));
     return i >= 0 ? i : 0;
   });
+  // "Done with this exercise" lives on the phone (nothing on the server
+  // says it): merge it back after a reload, so a closed exercise stays done,
+  // the progress count holds, and the done screen can still come.
+  useEffect(() => {
+    const closed = readClosed(workoutId);
+    if (closed.size === 0) return;
+    const done = (e: ExerciseState) => isExerciseFinished(e, bestMode);
+    setState((prev) => {
+      const next = applyClosed(prev, closed);
+      if (next !== prev) {
+        setCurrentIdx((idx) => (next[idx] && done(next[idx]) ? nextOpenIdx(next, idx, done) : idx));
+      }
+      return next;
+    });
+  }, [workoutId, bestMode]);
+
   const current = state[currentIdx] ?? null;
   const completedCount = state.filter(finished).length;
   const allDone = state.length > 0 && completedCount === state.length;
@@ -433,7 +456,9 @@ export function WorkoutSession({
   function moveToNextExercise() {
     if (!current) return;
     // Manual "I'm done with this exercise" — same effect as auto-advance.
-    // `closed` keeps it done although fewer sets than planned are logged.
+    // `closed` keeps it done although fewer sets than planned are logged,
+    // and is remembered on the phone so a reload keeps it closed.
+    rememberClosed(workoutId, current.id);
     setState((prev) => {
       const next = prev.map((e) =>
         e.id === current.id ? { ...e, logStatus: 'completed' as const, closed: true } : e
@@ -493,6 +518,7 @@ export function WorkoutSession({
     pains: DraftPain[],
     prevState: ExerciseState[],
     record: VoiceRecord,
+    draft: VoiceDraft,
   ) {
     const nameOf = (id: string) => prevState.find((e) => e.id === id)?.name ?? 'an exercise';
     const failedSets: Array<{ body: SetBody; error: string | null }> = [];
@@ -542,7 +568,7 @@ export function WorkoutSession({
           workoutId,
           ids: record.ids,
           offline: record.offline,
-          final: { sets: bodies.filter((b) => !failed.has(b)), skips, pains },
+          final: { sets: toFinalSets(bodies.filter((b) => !failed.has(b)), draft), skips, pains },
         }).catch(() => {}),
       );
     }
@@ -653,7 +679,7 @@ export function WorkoutSession({
       }
       const logged = await enqueueHeld(
         '/api/client/voice/logged',
-        { workoutId, ids: record.ids, offline: record.offline, final: { sets: bodies, skips, pains } },
+        { workoutId, ids: record.ids, offline: record.offline, final: { sets: toFinalSets(bodies, d), skips, pains } },
         holdUntil,
       );
       return { sets, skips: skipW, pains: painW, logged };
@@ -670,10 +696,12 @@ export function WorkoutSession({
     const send = () => {
       if (settled) return;
       finish();
-      const run = writesReady.then((w) => sendVoice(w, bodies, skips, pains, prevState, record));
+      const run = writesReady.then((w) => sendVoice(w, bodies, skips, pains, prevState, record, d));
       inflightVoiceRef.current = run;
       void run.finally(() => {
         if (inflightVoiceRef.current === run) inflightVoiceRef.current = null;
+        // "Syncing N pending sets" must not outlive the send.
+        refreshPending();
       });
     };
     // Undo takes back only the voice sets, skips and pain flags: a set the
@@ -914,10 +942,13 @@ export function WorkoutSession({
         <CoachNoteCard note={current.coachNote} />
         {current.selfNote && selfNote}
         {isDeload && <DeloadCard />}
+        {/* Warm-ups are not logged (no warm-up set type: set 1 is the
+            first working set), so the card says so and never contradicts
+            the Log button's working numbers. */}
         {isFirstSetOverall && (
           <p className="coach-quote border-warn/60! text-sm leading-snug text-text">
             <span className="lab mr-2 text-warn">Warm up</span>
-            One light set first, form perfect.
+            One light set first, don&apos;t log it.
           </p>
         )}
       </div>
