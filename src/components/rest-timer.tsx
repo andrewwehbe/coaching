@@ -99,13 +99,14 @@ export function RestTimer({
         onClick={onDone}
         className="relative mt-10 w-full max-w-xs h-14 rounded-2xl bg-primary hover:bg-primary-hi active:bg-primary-press text-bg text-base font-semibold transition-all shadow-[0_10px_40px_-12px_rgba(34,197,94,0.7)]"
       >
-        {done ? 'Next set' : 'Start now'}
+        {done ? 'Next set' : 'Skip rest'}
       </button>
 
+      {/* before: layer = a 44px tall hit area (the text is 20px), same look. */}
       <button
         type="button"
         onClick={onDone}
-        className="relative mt-3 text-sm text-muted hover:text-text underline underline-offset-4 transition-colors"
+        className="relative mt-3 text-sm text-muted hover:text-text underline underline-offset-4 transition-colors before:absolute before:-inset-x-2 before:-inset-y-3"
         title="Skip the in-app timer and use your phone's timer (so you can lock the screen)"
       >
         I&apos;ll time it myself

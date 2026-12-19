@@ -49,6 +49,6 @@ export async function takeVoiceToken(clientId: string): Promise<VoiceRateResult>
 /** The message the review sheet shows on a 429. */
 export function rateLimitMessage(reason: VoiceRateResult['reason']): string {
   return reason === 'day'
-    ? "That's today's voice limit. Simple mode until tomorrow: check the numbers, or type your sets."
-    : 'Lots of voice in a row. Simple mode for a few minutes: check the numbers, or type your sets.';
+    ? "That's today's voice limit. Until tomorrow it's read on your phone: check the numbers, then log."
+    : "Lots of voice in a row. For a few minutes it's read on your phone: check the numbers, then log.";
 }

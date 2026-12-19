@@ -118,14 +118,18 @@
   border: 1px solid rgba(34, 197, 94, 0.35);
   color: var(--primary-hi);
 }
-.loadin-checkin-due:hover { background: rgba(34, 197, 94, 0.16); }
+@media (hover: hover) {
+  .loadin-checkin-due:hover { background: rgba(34, 197, 94, 0.16); }
+}
 .loadin-checkin-done {
   background: rgba(18, 26, 28, 0.5);
   border: 1px solid var(--border);
   color: var(--muted);
   letter-spacing: 0.16em;
 }
-.loadin-checkin-done:hover { color: var(--text); }
+@media (hover: hover) {
+  .loadin-checkin-done:hover { color: var(--text); }
+}
 
 /* MIDDLE STAGE — fills the rest of the viewport. Stage shake animation
    is set inline (one shake-keyframe instance per plate impact). */
@@ -201,7 +205,9 @@
   box-shadow: 0 14px 40px -14px rgba(34, 197, 94, 0.7);
   transition: background 160ms, transform 100ms;
 }
-.loadin-start:hover  { background: var(--primary-hi); }
+@media (hover: hover) {
+  .loadin-start:hover { background: var(--primary-hi); }
+}
 .loadin-start:active { transform: translateY(1px); }
 .loadin-start:disabled { opacity: 0.55; cursor: progress; }
 .loadin-start .arrow {
@@ -210,7 +216,9 @@
   letter-spacing: 0;
   transition: transform 200ms;
 }
-.loadin-start:hover .arrow { transform: translateX(2px); }
+@media (hover: hover) {
+  .loadin-start:hover .arrow { transform: translateX(2px); }
+}
 
 /* ==============================================================
    PLATE ART (SVG) — per-plate animation-delay set inline.
@@ -334,7 +342,9 @@
   padding: 5px 12px;
   transition: background 160ms;
 }
-.loadin-view:hover span { background: rgba(125, 211, 252, 0.18); }
+@media (hover: hover) {
+  .loadin-view:hover span { background: rgba(125, 211, 252, 0.18); }
+}
 
 /* ==============================================================
    INSTANT MODE — same-day revisits skip the choreography and render

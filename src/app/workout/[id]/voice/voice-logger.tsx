@@ -55,14 +55,30 @@ type Phase = 'listening' | 'thinking' | 'review' | 'text';
  */
 const DENSE_ROWS = 4;
 
+/**
+ * The review uses the tight short-phone spacing when there are many rows,
+ * or when skips, pain or questions add their lines under the sets: either
+ * way it must still fit one iPhone SE screen.
+ */
+function isTight(draft: VoiceDraft | null): boolean {
+  if (!draft) return false;
+  return (
+    draft.sets.length > DENSE_ROWS || draft.skips.length + draft.pains.length + draft.questions.length > 0
+  );
+}
+
 /** The server gives Claude 25s; past this the phone reads it itself. */
 const PARSE_TIMEOUT_MS = 30_000;
 
 /** Mic presses this soon after the sheet closes are a double tap on Log. */
 const REOPEN_GUARD_MS = 500;
 
-/** Why the last turn was read on the phone instead of the server. */
-type DeviceReason = 'offline' | 'limited' | 'error';
+/**
+ * Why the last turn was read on the phone instead of the server. 'offline'
+ * = the phone says it has no signal; 'unreachable' = it says it is online
+ * but the request failed or timed out (weak gym signal).
+ */
+type DeviceReason = 'offline' | 'unreachable' | 'limited' | 'error';
 
 /** A turn the phone parsed itself; written to voice_logs when logged. */
 export type OfflineTurn = {
@@ -230,7 +246,8 @@ export function VoiceLogger({
           } else if (res.status === 429) {
             const j = await res.json().catch(() => ({}));
             if (req === reqRef.current) {
-              setMessage(j.error ?? 'Lots of voice in a row. Simple mode for now: check the numbers.');
+              // The one message for a 429 (the header adds none for 'limited').
+              setMessage(j.error ?? 'Lots of voice in a row. Read on your phone. Check the numbers, then log.');
             }
             reason = 'limited';
           } else {
@@ -238,7 +255,8 @@ export function VoiceLogger({
           }
         } catch {
           // fetch throws on a network failure (or our timeout): read it on the phone.
-          reason = 'offline';
+          // Only say "Offline" when the phone itself says so.
+          reason = typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'unreachable';
         } finally {
           window.clearTimeout(timer);
         }
@@ -468,7 +486,7 @@ export function VoiceLogger({
               text={heard}
               placeholder=""
               dim={phase === 'thinking'}
-              tight={(draft?.sets.length ?? 0) > DENSE_ROWS}
+              tight={isTight(draft)}
               // Once the words are read, the sets matter more: long
               // transcripts fold to a few lines (tap to read them all).
               clamp={phase === 'review' || phase === 'text'}
@@ -517,7 +535,7 @@ export function VoiceLogger({
 
           {(phase === 'review' || phase === 'text') && (
             <form
-              className={`mt-4 flex items-center gap-2 ${(draft?.sets.length ?? 0) > DENSE_ROWS ? 'short:mt-2' : 'short:mt-3'}`}
+              className={`mt-4 flex items-center gap-2 ${isTight(draft) ? 'short:mt-2' : 'short:mt-3'}`}
               onSubmit={(e) => {
                 e.preventDefault();
                 submitTyped();
@@ -526,7 +544,7 @@ export function VoiceLogger({
               <input
                 value={typed}
                 onChange={(e) => setTyped(e.target.value)}
-                placeholder={draft ? 'Type a fix, like: the last one was 6' : 'Type what you did, like: 72.5 for 7, 7, 6'}
+                placeholder={draft ? 'Type a fix' : 'Type what you did, like: 72.5 for 7, 7, 6'}
                 aria-label={draft ? 'Type a fix' : 'Type what you did'}
                 maxLength={MAX_TRANSCRIPT_CHARS}
                 autoFocus={phase === 'text'}
@@ -603,6 +621,7 @@ function SheetHeader({
     );
   }
   const title = phase === 'thinking' ? 'One moment' : phase === 'text' ? `Type it · ${name}` : `Here's what I heard`;
+  const notice = deviceNotice(simpleMode);
   return (
     <div>
       {/* Wraps as whole labels on narrow phones instead of breaking each in two. */}
@@ -612,16 +631,31 @@ function SheetHeader({
         {phase === 'review' && <span className="lab whitespace-nowrap text-faint/80">Coach sees this</span>}
       </div>
       {/* Spelled out, not a hover tooltip: phones cannot hover. */}
-      {simpleMode && (
+      {notice && (
         <p className="mt-2 text-xs text-muted">
-          <span className="font-semibold text-text">{simpleMode === 'offline' ? 'Offline. ' : 'Simple mode. '}</span>
-          {simpleMode === 'offline'
-            ? "Check the numbers; they save when you're back online."
-            : 'Check the numbers before you log.'}
+          <span className="font-semibold text-text">{notice.lead} </span>
+          {notice.rest}
         </p>
       )}
     </div>
   );
+}
+
+/**
+ * The one line saying the phone read this turn itself. Null for a 429:
+ * the server's limit message already says it, once.
+ */
+function deviceNotice(reason: DeviceReason | null): { lead: string; rest: string } | null {
+  switch (reason) {
+    case 'offline':
+      return { lead: 'Offline.', rest: "Check the numbers; they save when you're back online." };
+    case 'unreachable':
+      return { lead: "Couldn't reach the server.", rest: 'Read on your phone, check the numbers.' };
+    case 'error':
+      return { lead: 'Read on your phone.', rest: 'Check the numbers, then log.' };
+    default:
+      return null;
+  }
 }
 
 function Transcript({
@@ -766,7 +800,7 @@ function DraftView({
                 {i > 0 && <div className="hairline" />}
                 <DraftRow
                   row={s}
-                  dense={draft.sets.length > DENSE_ROWS}
+                  dense={isTight(draft)}
                   isCardio={ex.isCardio}
                   replaces={ex.sets.find((x) => x.setNumber === s.setNumber) ?? null}
                   flag={flags.get(rowKey(s)) ?? null}
@@ -782,7 +816,9 @@ function DraftView({
       })}
 
       {notes > 0 && (
-        <div className={`space-y-1 ${groups.length ? 'mt-3 border-t border-white/[0.06] pt-2 short:mt-2' : ''}`}>
+        <div
+          className={`space-y-1 short:space-y-0 ${groups.length ? 'mt-3 border-t border-white/[0.06] pt-2 short:mt-2 short:pt-1' : ''}`}
+        >
           {draft.skips.map((s) => (
             <NoteRow
               key={`skip-${s.exerciseId}`}
@@ -828,7 +864,8 @@ function NoteRow({
   onRemove?: () => void;
 }) {
   return (
-    <div className="flex min-h-11 items-center gap-3">
+    // 40px rows on short phones; Remove keeps its 44px hit area (before:).
+    <div className="flex min-h-11 items-center gap-3 short:min-h-10">
       <span
         className={`num flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full text-xs ${
           tone === 'warn' ? 'bg-warn/20 text-warn' : 'bg-white/[0.08] text-muted'
@@ -926,7 +963,9 @@ function DraftRow({
           <button
             type="button"
             onClick={onConfirm}
-            className="chip chip-warn"
+            // The chip is 24px tall; the before: layer makes the hit area
+            // 48px without changing the look, like the row's other buttons.
+            className="chip chip-warn relative before:absolute before:-inset-x-1 before:-inset-y-3"
             aria-label={`${check.reason}. Tap if set ${row.setNumber} is right`}
           >
             It&apos;s right

@@ -207,7 +207,7 @@ function ExerciseCard({
           {coachNote && (
             <p className="mt-3 text-sm text-text border-l-2 border-accent/40 pl-3">
               <span className="block text-[9px] uppercase tracking-[0.18em] text-accent mb-0.5">
-                From your coach
+                Coach
               </span>
               {coachNote}
             </p>
