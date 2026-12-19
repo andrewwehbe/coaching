@@ -6,7 +6,9 @@ import {
   countLoggable,
   draftToSetBodies,
   rowProblem,
+  toFinalSets,
 } from '../../src/lib/voice/payload';
+import { voiceSummaryBody } from '../../src/lib/voice/summary';
 import type { DraftSet, VoiceDraft } from '../../src/lib/voice/types';
 import { CALVES, CURL, HACK, legsDay, TREAD } from './fixtures';
 
@@ -176,6 +178,27 @@ describe('draftToSetBodies: correcting a done set keeps its video, RIR and note'
   it('a new set has no video and no RIR', () => {
     const { bodies } = draftToSetBodies(draft([row({ setNumber: 2 })]), withDone);
     expect(bodies[0]).toEqual({ exerciseId: HACK, setNumber: 2, weight: 72.5, unit: 'kg', reps: 7, rir: null });
+  });
+
+  it('the carried-over note is not marked as said: the coach push does not quote it', () => {
+    const d = draft([row({ setNumber: 1, weight: 75, reps: 6 })]);
+    const { bodies } = draftToSetBodies(d, withDone);
+    const sets = toFinalSets(bodies, d);
+    expect(sets[0].notes).toBe('grip slipped');
+    expect(sets[0].voiceNote).toBeUndefined();
+    expect(
+      voiceSummaryBody({ clientName: 'Jean', final: { sets, skips: [], pains: [] }, exerciseName: () => 'Hack Squat' }),
+    ).toBeNull();
+  });
+
+  it('a note said in this voice log is marked and quoted', () => {
+    const d = draft([row({ setNumber: 1, note: 'felt easy' }), row({ setNumber: 2 })]);
+    const { bodies } = draftToSetBodies(d, withDone);
+    const sets = toFinalSets(bodies, d);
+    expect(sets.map((s) => s.voiceNote)).toEqual([true, undefined]);
+    expect(
+      voiceSummaryBody({ clientName: 'Jean', final: { sets, skips: [], pains: [] }, exerciseName: () => 'Hack Squat' }),
+    ).toBe('🎙 Jean · Hack Squat: 2 sets · "felt easy"');
   });
 
   it('the optimistic screen state keeps the video too', () => {

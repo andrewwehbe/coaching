@@ -17,6 +17,14 @@ export function hasLiveExercises(day: DayWithExercises): boolean {
   return (day.exercises ?? []).some((e) => e.archived_at == null);
 }
 
-export function liveDays<T extends DayWithExercises>(days: ReadonlyArray<T>): T[] {
-  return days.filter(hasLiveExercises);
+/**
+ * `keepIds`: days to keep even with no live exercise, i.e. days that have a
+ * workout this week. A day archived mid-week must keep its in-progress
+ * workout reachable and still count toward the week (done / missed).
+ */
+export function liveDays<T extends DayWithExercises & { id?: string }>(
+  days: ReadonlyArray<T>,
+  keepIds?: ReadonlySet<string>,
+): T[] {
+  return days.filter((d) => hasLiveExercises(d) || (d.id != null && keepIds?.has(d.id) === true));
 }

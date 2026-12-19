@@ -88,24 +88,6 @@ export async function buildTodaySchedule(clientId: string): Promise<TodaySchedul
     };
   }
 
-  // Days with no live exercise are archived days (coach "archive_day"):
-  // left out so they never show as blank days. Their past workouts still
-  // load by id.
-  const { data: dayRows } = await supa
-    .from('days')
-    .select('id, day_index, label, exercises(archived_at)')
-    .eq('program_id', program.id)
-    .order('day_index');
-  const days = liveDays(dayRows ?? []);
-
-  const trainedDays = new Set<number>();
-  for (const w of recent ?? []) {
-    if (!w.completed_at) continue;
-    const d = differenceInCalendarDays(now, new Date(w.completed_at));
-    if (d >= 0 && d <= 2) trainedDays.add(d);
-  }
-  const threeInARowWarning = trainedDays.has(1) && trainedDays.has(2);
-
   const byDayId = new Map<string, { id: string; completed_at: string | null; started_at: string; is_missed: boolean | null }>();
   for (const w of thisWeek ?? []) {
     // Keep the latest workout per day.
@@ -114,6 +96,25 @@ export async function buildTodaySchedule(clientId: string): Promise<TodaySchedul
       byDayId.set(w.day_id, w);
     }
   }
+
+  // Days with no live exercise are archived days (coach "archive_day"):
+  // left out so they never show as blank days. Their past workouts still
+  // load by id. A day with a workout THIS week stays, archived or not, so
+  // an in-progress workout stays reachable and the week's counts hold.
+  const { data: dayRows } = await supa
+    .from('days')
+    .select('id, day_index, label, exercises(archived_at)')
+    .eq('program_id', program.id)
+    .order('day_index');
+  const days = liveDays(dayRows ?? [], new Set(byDayId.keys()));
+
+  const trainedDays = new Set<number>();
+  for (const w of recent ?? []) {
+    if (!w.completed_at) continue;
+    const d = differenceInCalendarDays(now, new Date(w.completed_at));
+    if (d >= 0 && d <= 2) trainedDays.add(d);
+  }
+  const threeInARowWarning = trainedDays.has(1) && trainedDays.has(2);
 
   const scheduled: ScheduledDay[] = days.map((d) => {
     const w = byDayId.get(d.id);

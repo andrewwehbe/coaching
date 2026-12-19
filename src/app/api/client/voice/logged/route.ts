@@ -1,25 +1,16 @@
 import { NextResponse, after } from 'next/server';
 import { cookies } from 'next/headers';
-import { z } from 'zod';
+import type { z } from 'zod';
 
 import { SESSION_COOKIE } from '@/lib/auth';
 import { log as logger } from '@/lib/log';
 import { db } from '@/lib/supabase';
 import { loadClientWorkout } from '@/lib/workout-guard';
 import { voiceLoggingEnabled } from '@/lib/voice/config';
-import { FinalSchema, OfflineTurnSchema } from '@/lib/voice/schema';
+import { parseLoggedBody, type FinalSchema } from '@/lib/voice/schema';
 import { markVoiceLogged, writeVoiceLogs } from '@/lib/voice/voice-log';
 import { voiceSummaryBody } from '@/lib/voice/summary';
 import { sendPushToCoach } from '@/lib/push';
-
-const Body = z.object({
-  workoutId: z.string().uuid(),
-  /** voice_logs ids the parse route returned for this sheet's turns. */
-  ids: z.array(z.string().uuid()).max(20),
-  /** Turns parsed on the phone (no signal / rate limited). */
-  offline: z.array(OfflineTurnSchema).max(20).default([]),
-  final: FinalSchema,
-});
 
 /**
  * Voice logging, after "Log N sets": stamps the sheet's voice_logs rows as
@@ -30,6 +21,10 @@ const Body = z.object({
  * Uses the any-workout guard (not the open-workout one): a queued call can
  * land after the client finished the workout. Bookkeeping only, so it
  * always answers 200 once the caller is allowed.
+ *
+ * The body is read leniently (parseLoggedBody): bad offline turns, rows or
+ * ids are dropped, not refused, because a 400 here is dropped by the queue
+ * for good and would take the pain / skip / note push with it.
  *
  * Also sends the voice log's ONE coach push. The set, skip and pain
  * requests of a voice log carry source 'voice', so they write their alert
@@ -45,12 +40,14 @@ export async function POST(req: Request) {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!token) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  const parsed = Body.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) {
-    logger.warn('voice.logged_invalid_payload', { issues: parsed.error.flatten() });
+  const body = parseLoggedBody(await req.json().catch(() => null));
+  if (!body) {
+    logger.warn('voice.logged_invalid_payload', {});
     return NextResponse.json({ error: 'Invalid request' }, { status: 400 });
   }
-  const body = parsed.data;
+  if (body.dropped > 0) {
+    logger.warn('voice.logged_items_dropped', { workoutId: body.workoutId, dropped: body.dropped });
+  }
 
   const ctx = await loadClientWorkout(body.workoutId);
   if (!ctx) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });

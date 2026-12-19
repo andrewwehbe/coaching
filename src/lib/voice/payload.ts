@@ -218,6 +218,25 @@ export function revertVoiceBodies<T extends StateExercise & { painReportedAndCon
   });
 }
 
+/** A sent set as the voice/logged route records it. */
+export type FinalSet = SetBody & { voiceNote?: boolean };
+
+/**
+ * The `final.sets` of the voice/logged call: the bodies that were sent,
+ * each marked `voiceNote` when its note was said in this voice log. A
+ * correction of a done set carries the set's old note forward (see
+ * draftToSetBodies); that one is not marked, so the coach's summary push
+ * never quotes an old note as new.
+ */
+export function toFinalSets(bodies: SetBody[], draft: VoiceDraft): FinalSet[] {
+  const said = new Set(
+    draft.sets.filter((r) => r.note?.trim()).map((r) => `${r.exerciseId}:${r.setNumber}`),
+  );
+  return bodies.map((b) =>
+    b.notes && said.has(`${b.exerciseId}:${b.setNumber}`) ? { ...b, voiceNote: true } : b,
+  );
+}
+
 /** Number of sets a draft will log (for the "Log N sets" button). */
 export function countLoggable(draft: VoiceDraft, exercises: ExerciseKind[]): number {
   return draftToSetBodies(draft, exercises).bodies.length;

@@ -130,7 +130,7 @@ describe('POST /api/client/voice/logged', () => {
       ids: [],
       final: {
         sets: [
-          { exerciseId: HACK, setNumber: 2, weight: 75, unit: 'kg', reps: 6, rir: null, notes: 'felt easy' },
+          { exerciseId: HACK, setNumber: 2, weight: 75, unit: 'kg', reps: 6, rir: null, notes: 'felt easy', voiceNote: true },
           { exerciseId: HACK, setNumber: 3, weight: 75, unit: 'kg', reps: 6, rir: null },
           { exerciseId: HACK, setNumber: 4, weight: 75, unit: 'kg', reps: 5, rir: null },
         ],
@@ -166,7 +166,58 @@ describe('POST /api/client/voice/logged', () => {
     expect(pushes).toEqual([]);
   });
 
-  it('400 on a bad payload', async () => {
-    expect((await call({ workoutId: WORKOUT, ids: ['nope'], final })).status).toBe(400);
+  it('400 only without a valid workout id', async () => {
+    expect((await call({ ids: [], final })).status).toBe(400);
+    expect((await call({ workoutId: 'nope', ids: [], final })).status).toBe(400);
+    expect((await call(null)).status).toBe(400);
+  });
+
+  // The queue drops a 4xx for good, and this call carries the pain push.
+  it('offline "2000 for 5, knee hurts": the bad row is dropped, the turn kept, the knee still pushed', async () => {
+    const res = await call({
+      workoutId: WORKOUT,
+      ids: [],
+      offline: [
+        {
+          id: ID1,
+          transcript: '2000 for 5, knee hurts',
+          exerciseId: HACK,
+          draft: {
+            sets: [{ exerciseId: HACK, setNumber: 2, weight: 2000, unit: 'kg', reps: 5, minutes: null, note: null }],
+            skips: [],
+            pains: [{ exerciseId: HACK, setNumber: null, note: 'Knee hurts' }],
+            questions: [],
+          },
+        },
+      ],
+      final: { sets: [], skips: [], pains: [{ exerciseId: HACK, setNumber: null, note: 'Knee hurts' }] },
+    });
+    expect(res.status).toBe(200);
+    const rows = writeVoiceLogs.mock.calls[0][0] as Array<{ draft: { sets: unknown[]; pains: unknown[] } }>;
+    expect(rows[0].draft.sets).toEqual([]);
+    expect(rows[0].draft.pains).toHaveLength(1);
+    await runAfter();
+    expect(pushes.map((p) => p.body)).toEqual(['🎙 Andrew · Hack Squat: knee hurts']);
+  });
+
+  it('bad ids and broken turns are dropped; too many are clamped; over-long text is clipped', async () => {
+    const turn = (i: number) => ({
+      id: `cccccccc-cccc-4ccc-8ccc-${String(i).padStart(12, '0')}`,
+      transcript: 'x',
+      exerciseId: HACK,
+      draft,
+    });
+    const res = await call({
+      workoutId: WORKOUT,
+      ids: ['nope', ID1, ID1, ...Array.from({ length: 30 }, (_, i) => `dddddddd-dddd-4ddd-8ddd-${String(i).padStart(12, '0')}`)],
+      offline: [{ id: 'bad', transcript: 'x', exerciseId: HACK, draft }, ...Array.from({ length: 25 }, (_, i) => turn(i))],
+      final: { ...final, skips: [{ exerciseId: CALVES, reason: 'r'.repeat(900) }] },
+    });
+    expect(res.status).toBe(200);
+    const marked = markVoiceLogged.mock.calls[0][0] as { ids: string[]; final: { skips: Array<{ reason: string }> } };
+    expect(marked.ids).toHaveLength(20);
+    expect(marked.ids[0]).toBe(ID1);
+    expect(marked.final.skips[0].reason).toHaveLength(500);
+    expect((writeVoiceLogs.mock.calls[0][0] as unknown[]).length).toBe(20);
   });
 });

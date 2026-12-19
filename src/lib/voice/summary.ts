@@ -9,7 +9,12 @@
  * Pain first, then sets, then a set note, then skips. Pure, client-safe.
  */
 
-type FinalSet = { exerciseId: string; setNumber: number; notes?: string | null };
+/**
+ * `voiceNote`: the note came from this voice log. A voice correction of a
+ * done set carries that set's OLD note along (the set route replaces the
+ * whole row), and the coach must not be pushed about an old note.
+ */
+type FinalSet = { exerciseId: string; setNumber: number; notes?: string | null; voiceNote?: boolean };
 type FinalSkip = { exerciseId: string; reason: string };
 type FinalPain = { exerciseId: string; setNumber: number | null; note: string };
 
@@ -32,7 +37,8 @@ export function voiceSummaryBody(opts: {
   exerciseName: (id: string) => string;
 }): string | null {
   const { final, exerciseName } = opts;
-  const notes = final.sets.filter((s) => s.notes?.trim());
+  // Only notes said in this voice log; a carried-over note is not news.
+  const notes = final.sets.filter((s) => s.voiceNote === true && s.notes?.trim());
   if (notes.length === 0 && final.skips.length === 0 && final.pains.length === 0) return null;
 
   // The exercise the line is about: where the sets went, else the pain, else the skip.

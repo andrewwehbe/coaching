@@ -18,14 +18,26 @@ vi.mock('@/lib/workout-guard', () => ({
   loadClientWorkout: vi.fn(async () => ctx.current),
 }));
 const upserts: unknown[] = [];
+/** exercise_logs status by exercise id, as the upserts leave it. */
+const logStatus = new Map<string, string>();
 vi.mock('@/lib/supabase', () => ({
   db: () => ({
     from: (table: string) =>
       table === 'exercises'
         ? { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { id: HACK, day_id: 'day-1', name: 'Hack Squat' } }) }) }) }
         : {
-            upsert: async (row: unknown) => {
+            select: () => ({
+              eq: () => ({
+                eq: (_col: string, exerciseId: string) => ({
+                  maybeSingle: async () => ({
+                    data: logStatus.has(exerciseId) ? { status: logStatus.get(exerciseId) } : null,
+                  }),
+                }),
+              }),
+            }),
+            upsert: async (row: { exercise_id: string; status: string }) => {
               upserts.push(row);
+              logStatus.set(row.exercise_id, row.status);
               return { error: null };
             },
           },
@@ -47,6 +59,7 @@ const req = (body: unknown) => new Request('http://localhost/x', { method: 'POST
 beforeEach(() => {
   alerts.length = 0;
   upserts.length = 0;
+  logStatus.clear();
   ctx.current.actor = 'client';
 });
 
@@ -70,6 +83,26 @@ describe('skip and pain routes: voice source', () => {
       ['pain', true],
       ['pain', false],
     ]);
+  });
+
+  it('"skip leg press, knee hurts": the skip stays a skip, with the pain note on it', async () => {
+    await skip(req({ exerciseId: HACK, reason: 'knee', source: 'voice' }), params);
+    await pain(req({ exerciseId: HACK, reason: 'Knee hurts', proceed: true, source: 'voice' }), params);
+    expect(upserts[1]).toMatchObject({ status: 'skipped', pain_reason: 'Knee hurts' });
+  });
+
+  it('a stop for pain stays a stop when a later pain report says continue', async () => {
+    await pain(req({ exerciseId: HACK, reason: 'Knee', proceed: false }), params);
+    await pain(req({ exerciseId: HACK, reason: 'Still the knee', proceed: true }), params);
+    expect(upserts[1]).toMatchObject({ status: 'pain', pain_reason: 'Still the knee' });
+  });
+
+  it('continue on an open or logged exercise reads completed, as before', async () => {
+    await pain(req({ exerciseId: HACK, reason: 'Knee', proceed: true }), params);
+    expect(upserts[0]).toMatchObject({ status: 'completed' });
+    logStatus.set(HACK, 'completed');
+    await pain(req({ exerciseId: HACK, reason: 'Knee', proceed: true }), params);
+    expect(upserts[1]).toMatchObject({ status: 'completed' });
   });
 
   it('the coach logging a PT client still writes no alert at all', async () => {

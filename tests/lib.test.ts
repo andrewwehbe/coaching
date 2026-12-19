@@ -4713,6 +4713,11 @@ check('quote: long note cut to 160 chars', (quoteClientText('a'.repeat(400)) ?? 
   check('live days: a day whose exercises are all archived (archive_day) is hidden', !hasLiveExercises(archived));
   check('live days: a day with no exercises at all is hidden', !hasLiveExercises(empty) && !hasLiveExercises(missing));
   eq('live days: order kept, archived day dropped', liveDays([live, archived, { ...live, id: 'pull' }]).map((d) => d.id), ['push', 'pull']);
+  eq(
+    'live days: an archived day with a workout this week stays (in-progress stays reachable)',
+    liveDays([live, archived, empty], new Set(['old'])).map((d) => d.id),
+    ['push', 'old'],
+  );
 }
 
 // ---------- summary ----------

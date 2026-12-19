@@ -48,13 +48,28 @@ export async function POST(req: Request, props: { params: Params }) {
     return NextResponse.json({ error: 'Exercise not in this workout' }, { status: 400 });
   }
 
+  // "Continue" never undoes a stop: an exercise already skipped or stopped
+  // for pain keeps that status and only gains the pain note. Voice sends a
+  // log's skips before its pain reports, so "skip leg press, knee hurts"
+  // must stay 'skipped', not turn into a set-less 'completed'.
+  let status: 'completed' | 'pain' | 'skipped' = parsed.data.proceed ? 'completed' : 'pain';
+  if (parsed.data.proceed) {
+    const { data: existing } = await supa
+      .from('exercise_logs')
+      .select('status')
+      .eq('workout_id', ctx.workout.id)
+      .eq('exercise_id', parsed.data.exerciseId)
+      .maybeSingle();
+    if (existing?.status === 'skipped' || existing?.status === 'pain') status = existing.status;
+  }
+
   const { error } = await supa
     .from('exercise_logs')
     .upsert(
       {
         workout_id: ctx.workout.id,
         exercise_id: parsed.data.exerciseId,
-        status: parsed.data.proceed ? 'completed' : 'pain',
+        status,
         pain_reason: parsed.data.reason,
         pain_type: parsed.data.pain_type ?? null,
       },
