@@ -5,6 +5,7 @@ import { readSession } from '@/lib/auth';
 import { db } from '@/lib/supabase';
 import { buildCue, type Best, type Cue, type Prescription } from '@/lib/cue';
 import { loadBlockBests } from '@/lib/block-best';
+import { cueAnchor, lastSetsFor, loadLastSessions } from '@/lib/last-session';
 import './day-view.css';
 
 export const dynamic = 'force-dynamic';
@@ -70,9 +71,13 @@ export default async function DayViewPage(props: { params: Params }) {
   const bestByKey = new Map(bests.map((b) => [b.exercise_name_key, b]));
   const noteByKey = new Map(selfNotes.map((n) => [n.exercise_name_key, n.note as string]));
 
-  // Same block-scoped cue anchor as the live session, so this preview shows
-  // the exact goal the client will see. Falls back to all-time best_efforts.
-  const blockBestByKey = await loadBlockBests(supa, user.id, day.program_id, nameKeys);
+  // Same cue anchor as the live session (last session of the movement in
+  // this program, then block best, then all-time), so this preview shows the
+  // exact goal the client will see.
+  const [lastSessions, blockBestByKey] = await Promise.all([
+    loadLastSessions(supa, { clientId: user.id, programId: day.program_id, nameKeys }),
+    loadBlockBests(supa, user.id, day.program_id, nameKeys),
+  ]);
 
   const totalSets = list.reduce((n, e) => n + (e.prescribed_sets ?? 0), 0);
   const label = shortLabel(day.label);
@@ -109,10 +114,12 @@ export default async function DayViewPage(props: { params: Params }) {
             const bestEffort: Best | null = best
               ? { weight: best.best_weight, unit: best.best_unit, reps: best.best_reps }
               : null;
-            // A manually pinned best overrides the computed block best.
-            const cueBest = best?.pinned
-              ? bestEffort
-              : blockBestByKey.get(ex.name_key) ?? bestEffort;
+            const cueBest = cueAnchor({
+              pinned: !!best?.pinned,
+              allTime: bestEffort,
+              lastSets: lastSetsFor(lastSessions, ex),
+              blockBest: blockBestByKey.get(ex.name_key) ?? null,
+            });
             const rx: Prescription = {
               setsPrescribed: ex.prescribed_sets,
               repMin: ex.rep_min,

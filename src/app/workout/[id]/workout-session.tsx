@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useId, type ReactNode } from 'react';
 
 import type { Cue } from '@/lib/cue';
+import { priorSetFor } from '@/lib/last-session';
 import { SelfNoteCard } from './self-note-card';
 import { RestTimer } from '@/components/rest-timer';
 import { Button, TextareaField, toast } from '@/components/ui';
@@ -54,7 +55,7 @@ export type { LoggedSet };
 
 export type ExerciseState = ExerciseCore & {
   cue: Cue;
-  /** Last session's sets (same day, last completed workout). */
+  /** Last session's sets (the last completed session of this movement). */
   priorSets: LoggedSet[];
   /** Closed by the client this session ("Done with this exercise"). */
   closed?: boolean;
@@ -299,7 +300,7 @@ export function WorkoutSession({
 
   // Faint suggestions in the empty fields, and what an empty-field "Log"
   // tap logs (the button spells the numbers out first).
-  const suggestion = current && !current.isCardio ? suggestFor(current, setNumber, draft.unit) : null;
+  const suggestion = current && !current.isCardio ? suggestFor(current, setNumber, draft.unit, bestMode) : null;
 
   /** The numbers a Log tap would save now: typed, else the suggestion. */
   function formNumbers(): { weight: number | null; reps: number | null; fromSuggestion: boolean } {
@@ -1027,7 +1028,7 @@ export function WorkoutSession({
         <ul className="mt-1" aria-label={bestMode ? 'Best set' : 'Logged sets'}>
           {sortedSets.map((s) => {
             const isEditingThis = draft.editingSetNumber === s.setNumber;
-            const delta = deltaVsLast(s, current.priorSets);
+            const delta = deltaVsLast(s, current.priorSets, { prescribedSets: current.prescribedSets, bestMode });
             return (
               <li key={s.setNumber}>
                 <button
@@ -1155,18 +1156,20 @@ function historyUnit(ex: ExerciseState | null): 'kg' | 'lb' | null {
 }
 
 /**
- * Suggested numbers for the next set: the set just done, else the same set
- * last time, else the cue's weight. A weight only counts in the unit the
+ * Suggested numbers for the next set: the set just done, else the matching
+ * set last time (the top set for a one-set exercise, so it agrees with the
+ * cue), else the cue's weight. A weight only counts in the unit the
  * form is in (160 lb is not 160 kg).
  */
 function suggestFor(
   ex: ExerciseState,
   setNumber: number,
   unit: 'kg' | 'lb',
+  bestMode: boolean,
 ): { weight: number | null; reps: number | null } | null {
   const sorted = [...ex.sets].sort((a, b) => a.setNumber - b.setNumber);
   const prevSet = sorted[sorted.length - 1] ?? null;
-  const priorSame = ex.priorSets.find((s) => s.setNumber === setNumber) ?? null;
+  const priorSame = priorSetFor(ex.priorSets, setNumber, { prescribedSets: ex.prescribedSets, bestMode });
   const sameUnit = (u: string | null | undefined) => !u || u === unit;
   let weight: number | null = null;
   if (prevSet?.weight != null && sameUnit(prevSet.unit)) weight = prevSet.weight;
@@ -1211,8 +1214,12 @@ function cueChip(cue: Cue): { text: string; tone: 'green' | 'sky' } | null {
 }
 
 /** "+2.5 kg" / "+1 rep" against the same set last session; only gains. */
-function deltaVsLast(s: LoggedSet, prior: LoggedSet[]): string | null {
-  const p = prior.find((x) => x.setNumber === s.setNumber);
+function deltaVsLast(
+  s: LoggedSet,
+  prior: LoggedSet[],
+  opts: { prescribedSets: number | null; bestMode: boolean },
+): string | null {
+  const p = priorSetFor(prior, s.setNumber, opts);
   if (!p || s.weight == null || p.weight == null || s.reps == null || p.reps == null) return null;
   if ((s.unit ?? 'kg') !== (p.unit ?? 'kg')) return null;
   const dw = s.weight - p.weight;

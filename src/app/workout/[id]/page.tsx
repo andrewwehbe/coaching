@@ -6,6 +6,7 @@ import { WorkoutHomeProvider } from './home-context';
 import { db } from '@/lib/supabase';
 import { buildCue, type Best, type Prescription } from '@/lib/cue';
 import { loadBlockBests } from '@/lib/block-best';
+import { cueAnchor, lastSetsFor, loadLastSessions } from '@/lib/last-session';
 import { WorkoutSession, type ExerciseState } from './workout-session';
 import { WorkoutSessionAll, type ExerciseStateAll } from './workout-session-all';
 
@@ -110,60 +111,23 @@ export default async function WorkoutPage(props: { params: Params }) {
     selfNotes.map((n) => [n.exercise_name_key, n.note as string])
   );
 
-  // Cue anchors to the best set logged in the CURRENT block (active program),
-  // not the all-time best_efforts — so a stale peak or an old block doesn't
-  // become a permanent target. Falls back to all-time best when the block has
-  // no data yet (the opening "just log your weight" sessions).
-  const blockBestByKey = await loadBlockBests(
-    supa,
-    clientId,
-    day?.program_id ?? null,
-    nameKeys
-  );
-
-  // Prior-session sets. We anchor on the most recent COMPLETED workout for
-  // this same day_id (not just any workout where the exercise appeared):
-  // that matches what the client trained last time on this day and avoids
-  // mixing in stray sets from a different split. The "all" logger pre-fills
-  // from these; the set logger shows them as "Last time" and hands them to
-  // voice logging ("same as last time").
-  const { data: priorWorkout } = await supa
-    .from('workouts')
-    .select('id')
-    .eq('client_id', clientId)
-    .eq('day_id', workout.day_id)
-    .not('completed_at', 'is', null)
-    .neq('id', workout.id)
-    .order('completed_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  type PriorLog = {
-    exercise_id: string;
-    exercises: { name_key: string } | { name_key: string }[];
-    sets: LoggedSetRow[];
-  };
-  const priorByNameKey = new Map<string, LoggedSetRow[]>();
-  const priorByExerciseId = new Map<string, LoggedSetRow[]>();
-  if (priorWorkout) {
-    const { data: priorLogs } = (await supa
-      .from('exercise_logs')
-      .select(`
-        exercise_id,
-        exercises:exercises!inner(name_key),
-        sets(set_number, weight, unit, reps, rir, cardio_minutes, video_url, notes)
-      `)
-      .eq('workout_id', priorWorkout.id)
-      .eq('status', 'completed')) as { data: PriorLog[] | null };
-    for (const l of priorLogs ?? []) {
-      const nameKey = Array.isArray(l.exercises) ? l.exercises[0]?.name_key : l.exercises?.name_key;
-      const sets = (l.sets ?? []).slice().sort((a, b) => a.set_number - b.set_number);
-      if (nameKey) priorByNameKey.set(nameKey, sets);
-      priorByExerciseId.set(l.exercise_id, sets);
-    }
-  }
+  // Last time = the most recent completed session in this program where the
+  // client did this movement (any day: Full Body 1/2/3 can share a lift).
+  // The "Last" line, the prefilled numbers and the cue all read this one
+  // session, so they can never disagree. See lib/last-session.ts. The block
+  // best (then the all-time best) is only the cue's fallback for a movement
+  // with no session yet in this program.
+  const [lastSessions, blockBestByKey] = await Promise.all([
+    loadLastSessions(supa, {
+      clientId,
+      programId: day?.program_id ?? null,
+      excludeWorkoutId: workout.id,
+      nameKeys,
+    }),
+    loadBlockBests(supa, clientId, day?.program_id ?? null, nameKeys),
+  ]);
   const priorFor = (ex: { id: string; name_key: string }) =>
-    (priorByExerciseId.get(ex.id) ?? priorByNameKey.get(ex.name_key) ?? []).map((s) => ({
+    lastSetsFor(lastSessions, ex).map((s) => ({
       setNumber: s.set_number,
       weight: s.weight,
       unit: s.unit,
@@ -180,12 +144,16 @@ export default async function WorkoutPage(props: { params: Params }) {
     const bestEffort: Best | null = best
       ? { weight: best.best_weight, unit: best.best_unit, reps: best.best_reps }
       : null;
-    // A manually pinned best is an explicit override and wins over the
-    // computed current-block best; otherwise anchor to the block, falling
-    // back to all-time.
-    const cueBest = best?.pinned
-      ? bestEffort
-      : blockBestByKey.get(ex.name_key) ?? bestEffort;
+    // A manually pinned best is an explicit override and wins. Otherwise
+    // the cue reads the same last session as the "Last" line and the
+    // prefill; the block best (then all-time) only covers a movement with
+    // no session yet in this program.
+    const cueBest = cueAnchor({
+      pinned: !!best?.pinned,
+      allTime: bestEffort,
+      lastSets: lastSetsFor(lastSessions, ex),
+      blockBest: blockBestByKey.get(ex.name_key) ?? null,
+    });
     const rx: Prescription = {
       setsPrescribed: ex.prescribed_sets,
       repMin: ex.rep_min,
