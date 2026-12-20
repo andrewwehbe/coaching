@@ -7,10 +7,11 @@
  * video plays inline.
  */
 
-export const VOICE_INTRO_VIDEO = '/voice-intro/voice-demo.mp4';
-export const VOICE_INTRO_POSTER = '/voice-intro/voice-demo-poster.jpg';
+// New file names per recording, so no browser or CDN keeps an old cut.
+export const VOICE_INTRO_VIDEO = '/voice-intro/voice-demo-v2.mp4';
+export const VOICE_INTRO_POSTER = '/voice-intro/voice-demo-v2-poster.jpg';
 /** Stored frame size of the MP4 (upright, portrait). */
-export const VOICE_INTRO_ASPECT = '720 / 1088';
+export const VOICE_INTRO_ASPECT = '464 / 832';
 /** `?voice-intro=1` on /today shows the card again, even when seen. */
 export const VOICE_INTRO_FORCE_PARAM = 'voice-intro';
 
@@ -39,35 +40,29 @@ export function isForceParam(value: string | string[] | undefined): boolean {
 
 export type Cue = { start: number; end: number; text: string };
 
+/** Timed to the 2026-12-20 recording (whole-workout voice on the overview). */
 export const VOICE_INTRO_CUES: readonly Cue[] = [
-  { start: 0.0, end: 2.2, text: 'Okay guys, I added a new feature to the app.' },
-  { start: 2.2, end: 4.2, text: "Look down here, there's a microphone button now." },
-  { start: 4.2, end: 9.0, text: 'I can log any weight, any reps, for multiple sets at a time.' },
-  { start: 9.0, end: 12.5, text: 'So I did 75 kilos for the first set,' },
-  { start: 12.5, end: 16.2, text: 'I had some minor knee pain, I did seven reps,' },
-  { start: 16.2, end: 19.0, text: 'on the second set I did 80 kilos for six,' },
-  { start: 19.0, end: 21.8, text: 'and on the third set the same weight, but for nine.' },
-  { start: 21.8, end: 26.6, text: 'It writes down everything I said and understands it,' },
-  { start: 26.6, end: 30.5, text: 'and it actually logs it for me.' },
-  { start: 30.5, end: 35.0, text: "Here's what I said and what it understood. It got the pain too." },
-  { start: 35.0, end: 39.0, text: 'Tap "It\'s right" to confirm what it heard.' },
-  { start: 39.0, end: 43.2, text: "That's all saved. It's much faster now." },
-  { start: 43.2, end: 46.2, text: 'You can still type it yourself, whatever is easier.' },
+  { start: 0.0, end: 2.4, text: 'Hi guys, I want to show you a new feature in the app.' },
+  { start: 2.4, end: 4.3, text: 'This is a full body day.' },
+  { start: 4.3, end: 6.9, text: 'You can see all the exercises, their sets and reps.' },
+  { start: 6.9, end: 8.3, text: "And down here, there's voice mode." },
+  { start: 8.3, end: 11.9, text: 'With voice mode I can log any set, anywhere in the workout.' },
+  { start: 11.9, end: 14.3, text: 'Any exercise. Multiple exercises, multiple sets.' },
+  { start: 14.3, end: 16.0, text: "I'll show you real quick." },
+  { start: 16.0, end: 19.6, text: 'On cable pullover I did 60 kilos for six reps on the first set,' },
+  { start: 19.6, end: 22.0, text: 'and seven reps on the second set.' },
+  { start: 22.0, end: 26.4, text: 'On rope tricep extension I did 75 kilos for nine reps.' },
+  { start: 26.4, end: 29.8, text: 'It takes what I said, writes it down, and understands it.' },
+  { start: 29.8, end: 34.0, text: 'It figures out which exercise I was talking about.' },
+  { start: 34.0, end: 36.5, text: 'It logs them for me. All I have to do is save.' },
+  { start: 36.5, end: 39.8, text: "It's very fast. You can log a whole workout at once." },
+  { start: 39.8, end: 42.5, text: 'For people who still want to log it themselves,' },
+  { start: 42.5, end: 45.1, text: "just tap the exercise and you're back to the normal screen." },
+  { start: 45.1, end: 48.0, text: 'Next, previous, all the same.' },
 ];
-
-/** The amber "Check: last time 190 kg" rows are on screen in this window. */
-export const VOICE_INTRO_CHECK_CHIP = {
-  start: 30.5,
-  end: 38.5,
-  text: 'Yellow = far from your last session. Double check it.',
-};
 
 /** Caption on screen at `t` seconds, or null between/after cues. */
 export function cueAt(t: number, cues: readonly Cue[] = VOICE_INTRO_CUES): string | null {
   for (const c of cues) if (t >= c.start && t < c.end) return c.text;
   return null;
-}
-
-export function checkChipAt(t: number): boolean {
-  return t >= VOICE_INTRO_CHECK_CHIP.start && t < VOICE_INTRO_CHECK_CHIP.end;
 }

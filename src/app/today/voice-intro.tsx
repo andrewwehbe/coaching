@@ -3,14 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { Button, Sheet } from '@/components/ui';
-import {
-  VOICE_INTRO_ASPECT,
-  VOICE_INTRO_CHECK_CHIP,
-  VOICE_INTRO_POSTER,
-  VOICE_INTRO_VIDEO,
-  checkChipAt,
-  cueAt,
-} from '@/lib/voice/intro';
+import { VOICE_INTRO_ASPECT, VOICE_INTRO_POSTER, VOICE_INTRO_VIDEO, cueAt } from '@/lib/voice/intro';
 
 function hasSpeechRecognition(): boolean {
   if (typeof window === 'undefined') return false;
@@ -68,13 +61,12 @@ export function VoiceIntro() {
   }
 
   const caption = started ? cueAt(t) : null;
-  const chip = started && checkChipAt(t);
   const progress = duration > 0 ? Math.min(1, t / duration) : 0;
 
   return (
     <Sheet
       title="New: log by voice"
-      subtitle="Say your sets out loud. It fills them in, you check, tap Log."
+      subtitle="Say your whole workout out loud. Cards light up, you check, tap Save."
       onClose={close}
       // One-time card: a stray tap on the dimmed page must not mark it
       // seen. Only "Got it" closes it.
@@ -126,7 +118,7 @@ export function VoiceIntro() {
           onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
         />
 
-        {/* Dim + play button first, so captions and the chip stay bright over it. */}
+        {/* Dim + play button first, so captions stay bright over it. */}
         {!playing && (
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/25">
             <span className="flex h-16 w-16 items-center justify-center rounded-full bg-primary text-bg shadow-[0_10px_40px_-8px_rgba(34,197,94,0.8)]">
@@ -142,15 +134,6 @@ export function VoiceIntro() {
               )}
             </span>
             {ended && <span className="vi-caption text-sm font-semibold text-white">Watch again</span>}
-          </div>
-        )}
-
-        {chip && (
-          <div className="pointer-events-none absolute inset-x-0 top-2.5 flex justify-center px-2.5">
-            <p className="flex items-start gap-1.5 rounded-[12px] border border-warn/45 bg-bg/85 px-2.5 py-1.5 text-[12px] font-semibold leading-snug text-warn backdrop-blur-sm">
-              <span className="mt-[5px] h-1.5 w-1.5 shrink-0 rounded-full bg-warn" aria-hidden="true" />
-              {VOICE_INTRO_CHECK_CHIP.text}
-            </p>
           </div>
         )}
 

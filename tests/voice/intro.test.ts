@@ -1,12 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  VOICE_INTRO_CUES,
-  checkChipAt,
-  cueAt,
-  isForceParam,
-  shouldOfferVoiceIntro,
-} from '../../src/lib/voice/intro';
+import { VOICE_INTRO_CUES, cueAt, isForceParam, shouldOfferVoiceIntro } from '../../src/lib/voice/intro';
 
 // The one-time "New: log by voice" card: who sees it, the captions, and
 // the route that stamps it seen.
@@ -45,19 +39,13 @@ describe('captions', () => {
     for (let i = 1; i < VOICE_INTRO_CUES.length; i++) {
       expect(VOICE_INTRO_CUES[i].start).toBe(VOICE_INTRO_CUES[i - 1].end);
     }
-    expect(VOICE_INTRO_CUES.at(-1)!.end).toBeGreaterThanOrEqual(46);
+    expect(VOICE_INTRO_CUES.at(-1)!.end).toBeGreaterThanOrEqual(47.9);
   });
   it('picks the cue on screen', () => {
     expect(cueAt(0)).toMatch(/new feature/);
-    expect(cueAt(10)).toBe('So I did 75 kilos for the first set,');
-    expect(cueAt(32)).toMatch(/It got the pain too/);
+    expect(cueAt(17)).toMatch(/cable pullover I did 60 kilos/);
+    expect(cueAt(35)).toMatch(/All I have to do is save/);
     expect(cueAt(99)).toBeNull();
-  });
-  it('amber chip only while the check rows are on screen', () => {
-    expect(checkChipAt(30)).toBe(false);
-    expect(checkChipAt(30.5)).toBe(true);
-    expect(checkChipAt(38.4)).toBe(true);
-    expect(checkChipAt(38.5)).toBe(false);
   });
 });
 
