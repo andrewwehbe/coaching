@@ -133,7 +133,7 @@ function painNote(tokens: string[], at: number): string {
 }
 
 /** Parses an utterance about the current exercise into sets and pain flags. */
-function parseSets(
+export function parseSets(
   text: string,
   ex: VoiceExercise,
   startSet: number,

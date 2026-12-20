@@ -22,9 +22,14 @@ type LoggedSetRow = {
 };
 
 type Params = Promise<{ id: string }>;
+type SearchParams = Promise<{ [key: string]: string | string[] | undefined }>;
 
-export default async function WorkoutPage(props: { params: Params }) {
+export default async function WorkoutPage(props: { params: Params; searchParams: SearchParams }) {
   const { id } = await props.params;
+  // ?ex=<exercise id>: open the logger on that exercise (a reload or a link
+  // back into a set in progress). Without it the workout opens on the overview.
+  const { ex } = await props.searchParams;
+  const initialExerciseId = typeof ex === 'string' ? ex : null;
   const user = await readSession();
   if (!user) redirect('/login');
   if (user.type === 'client' && !user.active) redirect('/deactivated');
@@ -244,6 +249,7 @@ export default async function WorkoutPage(props: { params: Params }) {
         isDeload={!!workout.is_deload}
         logMode={logMode}
         exercises={states}
+        initialExerciseId={initialExerciseId}
       />
     </WorkoutHomeProvider>
   );

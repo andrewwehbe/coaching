@@ -106,6 +106,7 @@ export function RestTimer({
       <button
         type="button"
         onClick={onDone}
+        data-act="quiet"
         className="relative mt-3 text-sm text-muted hover:text-text underline underline-offset-4 transition-colors before:absolute before:-inset-x-2 before:-inset-y-3"
         title="Skip the in-app timer and use your phone's timer (so you can lock the screen)"
       >

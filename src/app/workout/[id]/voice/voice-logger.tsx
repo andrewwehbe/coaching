@@ -31,7 +31,10 @@ import { flagDraft, rowKey, rowSignature, type PlausibilityFlag } from '@/lib/vo
 import type { CtxSet, DraftSet, Unit, VoiceContext, VoiceDraft } from '@/lib/voice/types';
 import type { LoggedSet } from '../shared';
 import { supersetPartnerIdx } from '@/lib/workout-flow';
-import { useVoiceCapture } from './use-voice-capture';
+import { toast } from '@/components/ui';
+import { canAskForMic, useVoiceCapture } from './use-voice-capture';
+
+const MIC_BLOCKED = 'The mic is blocked. Allow the microphone for this site, or type it below.';
 import { Waveform } from './waveform';
 
 export type VoiceExercise = {
@@ -97,7 +100,7 @@ export type VoiceRecord = {
 };
 
 /** crypto.randomUUID is missing on plain-http LAN testing; v4 by hand then. */
-function uuid(): string {
+export function uuid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
   const b = new Uint8Array(16);
   crypto.getRandomValues(b);
@@ -112,7 +115,8 @@ const toCtxSets = (sets: LoggedSet[]): CtxSet[] =>
     .map((s) => ({ setNumber: s.setNumber, weight: s.weight, unit: s.unit, reps: s.reps, minutes: s.cardioMinutes }))
     .sort((a, b) => a.setNumber - b.setNumber);
 
-function buildContext(
+/** Exported for the workout overview's voice bar. */
+export function buildContext(
   exercises: VoiceExercise[],
   currentId: string,
   currentSetNumber: number,
@@ -290,7 +294,7 @@ export function VoiceLogger({
       }
       setMessage(
         problem === 'denied'
-          ? 'The mic is blocked. Allow the microphone for this site, or type it below.'
+          ? MIC_BLOCKED
           : problem === 'unavailable'
             ? "Voice isn't available here (home-screen apps often can't use it). Type it below instead."
             : "I didn't hear anything. Try again, or type it below.",
@@ -300,8 +304,42 @@ export function VoiceLogger({
   });
   const listening = capture.status !== 'idle';
 
+  /** A mic permission request is on screen (one at a time). */
+  const askingMicRef = useRef(false);
+  /** Asking ahead failed for a reason other than "no": just listen next time. */
+  const skipMicAskRef = useRef(false);
+
   const beginListening = useCallback(
     (isFix: boolean) => {
+      // First use: ask for the microphone before listening. Otherwise the
+      // browser's prompt opens over a live recording, a held press keeps
+      // recording while the person reaches for Allow, and the turn ends in
+      // a scramble. Once allowed, the next tap or hold talks as usual.
+      if (capture.supported !== false && capture.mic !== 'granted' && !skipMicAskRef.current && canAskForMic()) {
+        if (capture.mic === 'denied') {
+          if (!open) openedAtRef.current = Date.now();
+          setOpen(true);
+          setMessage(MIC_BLOCKED);
+          setPhase(draftRef.current ? 'review' : 'text');
+          return false;
+        }
+        if (askingMicRef.current) return false;
+        askingMicRef.current = true;
+        void capture.requestMic().then((result) => {
+          askingMicRef.current = false;
+          if (result === 'granted') {
+            toast('Microphone on. Tap or hold the mic to talk.');
+          } else if (result === 'denied') {
+            if (!open) openedAtRef.current = Date.now();
+            setOpen(true);
+            setMessage(MIC_BLOCKED);
+            setPhase(draftRef.current ? 'review' : 'text');
+          } else {
+            skipMicAskRef.current = true;
+          }
+        });
+        return false;
+      }
       fixTurnRef.current = isFix && !!draftRef.current;
       if (!open) openedAtRef.current = Date.now();
       setOpen(true);
@@ -414,12 +452,13 @@ export function VoiceLogger({
         not dim the Log button sitting just above. */}
     <div
       aria-hidden="true"
+      data-dock-fade
       className="pointer-events-none fixed inset-x-0 bottom-0 z-30 h-[calc(env(safe-area-inset-bottom)+7rem)] bg-gradient-to-t from-bg via-bg/85 to-transparent short:h-[calc(env(safe-area-inset-bottom)+5rem)]"
     />
     {/* On short screens (iPhone SE) the mic drops its label and sits a bit
         smaller and lower, so it clears the Log button without scrolling.
         The screen's quiet actions (pain, skip) sit either side of it. */}
-    <div className="pointer-events-none fixed inset-x-0 bottom-[max(1.25rem,calc(env(safe-area-inset-bottom)+0.75rem))] z-40 flex flex-col items-center gap-2 short:bottom-[max(0.75rem,calc(env(safe-area-inset-bottom)+0.5rem))] short:gap-0 select-none [-webkit-touch-callout:none]">
+    <div data-dock className="pointer-events-none fixed inset-x-0 bottom-[max(1.25rem,calc(env(safe-area-inset-bottom)+0.75rem))] z-40 flex flex-col items-center gap-2 short:bottom-[max(0.75rem,calc(env(safe-area-inset-bottom)+0.5rem))] short:gap-0 select-none [-webkit-touch-callout:none]">
       <div className="mx-auto grid w-full max-w-md grid-cols-[1fr_auto_1fr] items-center gap-3 px-6">
         <div className="justify-self-start">{dockStart}</div>
         <div className="short:-mt-3 short:origin-bottom short:scale-[0.8125]">
@@ -575,6 +614,7 @@ export function VoiceLogger({
           <button
             type="button"
             onClick={close}
+            data-act="sheet-cancel"
             className={`h-[54px] px-3 text-base font-semibold text-muted hover:text-text transition-colors ${
               phase === 'review' ? '-ml-3' : 'w-full'
             }`}
@@ -883,6 +923,7 @@ function NoteRow({
         <button
           type="button"
           onClick={onRemove}
+          data-act="quiet-sm"
           className="lab relative px-1 py-1 hover:text-text before:absolute before:-inset-x-2 before:-inset-y-3"
           aria-label={`Remove: ${title}`}
         >
@@ -1007,7 +1048,7 @@ function DraftRow({
   );
 }
 
-function EditableNumber({
+export function EditableNumber({
   value,
   label,
   integer,
@@ -1073,7 +1114,7 @@ function EditableNumber({
  * Mic with both gestures: press and hold to talk (release stops), or a
  * quick tap to start and another tap to stop. Keyboard: Enter/Space toggles.
  */
-function MicButton({
+export function MicButton({
   size,
   live,
   disabledSpeech,

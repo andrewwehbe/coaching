@@ -402,3 +402,312 @@ input[type="number"] {
   box-shadow: 0 0 10px var(--primary);
   animation: liveDot 1.1s ease-in-out infinite;
 }
+
+/* ---------------------------------------------------------------------
+   Workout screens (overview and set logger, .logger-ui on their <main>):
+   real buttons instead of text links. Secondary actions are quiet outline
+   pills; Log stays the one filled green button. Unlayered, so it wins over
+   the utility classes on the same elements.
+   --------------------------------------------------------------------- */
+.logger-ui [data-act="quiet"],
+.logger-ui [data-act="back"],
+.logger-ui [data-act="end"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.2;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 150ms ease, border-color 150ms ease, transform 120ms ease-out;
+}
+.logger-ui [data-act="quiet"]::before { inset: 0 !important; }
+/* Header pills sit in the 44px top row: 36px drawn, a touch quieter. */
+.logger-ui [data-act="back"],
+.logger-ui [data-act="end"] {
+  position: relative;
+  min-height: 36px;
+  height: 36px;
+  margin: 0;
+  padding: 0 14px;
+  color: var(--muted);
+}
+.logger-ui [data-act="back"]::before,
+.logger-ui [data-act="end"]::before {
+  content: '';
+  position: absolute;
+  inset: -4px 0;
+}
+.logger-ui [data-act="back"] { padding-left: 11px; }
+/* Report pain: a red-tinted outline, never a filled red. */
+.logger-ui [data-act="quiet"][data-tone="danger"] {
+  background: color-mix(in srgb, var(--danger) 7%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 38%, transparent);
+  color: var(--danger);
+}
+/* Small pills (Remove, Edit): 32px drawn, 44px to the thumb. */
+.logger-ui [data-act="quiet-sm"] {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
+  transition: background-color 150ms ease, transform 120ms ease-out;
+}
+.logger-ui [data-act="quiet-sm"]::before {
+  content: '';
+  position: absolute;
+  inset: -6px -2px !important;
+}
+/* "Edit" inside a logged-set row (the whole row is the button). */
+.logger-ui [data-act="chip"] {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: var(--text);
+  font-size: 12px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+@media (hover: hover) {
+  .logger-ui [data-act]:hover { background: rgba(255, 255, 255, 0.08); }
+  .logger-ui [data-act][data-tone="danger"]:hover { background: color-mix(in srgb, var(--danger) 12%, transparent); }
+}
+.logger-ui [data-act]:active { background: rgba(255, 255, 255, 0.12); transform: scale(0.97); }
+.logger-ui [data-act][data-tone="danger"]:active { background: color-mix(in srgb, var(--danger) 16%, transparent); }
+.logger-ui [data-act][aria-expanded="true"] { border-color: rgba(34, 197, 94, 0.4); color: var(--primary-hi); }
+.logger-ui [data-pill-row] > * { width: 100%; padding: 0 10px; font-size: 13.5px; }
+/* A tool holding a value (note, RIR, video, ± on) stays lit. */
+.logger-ui [data-act][data-on="true"],
+.logger-ui [data-act][aria-pressed="true"] {
+  border-color: rgba(34, 197, 94, 0.4);
+  color: var(--primary-hi);
+  background: rgba(34, 197, 94, 0.08);
+}
+.logger-ui [data-act]:disabled { opacity: 0.6; }
+
+/* ---------------------------------------------------------------------
+   The set block fills the phone. Flex does the fitting: Log, the pill
+   rows and the spacers share the block's free height (Log and the rows up
+   to a cap, the spacers evenly), so a taller phone gets taller buttons and
+   logged rows or a long header simply leave less to share. The numbers
+   can't flex, so they follow --grow: the height a phone has over an iPhone
+   SE (667px), less 44px per logged row; 0 on the SE.
+   --------------------------------------------------------------------- */
+.set-fill {
+  /* The screen's own height: the body keeps the notch and home bar clear. */
+  --grow: clamp(0px, 100dvh - var(--safe-top, env(safe-area-inset-top)) - var(--safe-bottom, env(safe-area-inset-bottom)) - 667px - var(--rows, 0) * 44px, 185px);
+  --num-base: 84px;
+}
+@media (max-height: 700px) {
+  .set-fill { --num-base: 72px; }
+}
+.set-fill .set-sp { flex: 1 1 0; }
+/* Weight and reps: 84px -> 100px on an 852px phone, never wider than their
+   columns (--ems-* is the shown number's width in em, set by the page). */
+.set-fill .set-num {
+  --cols: calc(min(100vw, 28rem) - 72px);
+  font-size: min(
+    calc(var(--num-base) + var(--grow) * 0.0865),
+    calc(var(--cols) * 0.5833 * 0.97 / var(--ems-w, 3)),
+    calc(var(--cols) * 0.4167 * 0.97 / var(--ems-r, 2))
+  );
+}
+/* Log: 54px, growing to 66px. */
+.set-fill .set-log {
+  flex: 3 1 54px;
+  min-height: 54px;
+  max-height: 66px;
+  font-size: calc(16px + var(--grow) * 0.0054);
+}
+/* Tool pills and the bottom pills: 44px, growing to 52px. */
+.set-fill .set-row { flex: 2 1 auto; max-height: 52px; }
+.logger-ui .set-fill [data-pill-row] > * { font-size: calc(13.5px + var(--grow) * 0.0054); }
+
+/* ---------------------------------------------------------------------
+   Workout overview: every exercise on one screen, never scrolling. The
+   grid takes the height between the header and the mic and splits it into
+   equal rows (column by column, so the list still reads top to bottom and
+   a superset pair sits one above the other). Each card is a size
+   container: what it shows follows the room it gets.
+     1-6 exercises: one column, cards up to 112px tall.
+     7+:            two columns, cards up to 104px; below 60px tall (15 on an
+                    iPhone SE) the type steps down, never under 13px names.
+   --------------------------------------------------------------------- */
+/* One screen tall, less the notch and home bar the body keeps clear
+   (--safe-*: the local phone preview stands in for env() inside a frame). */
+.ov-screen {
+  height: calc(100dvh - var(--safe-top, env(safe-area-inset-top)) - var(--safe-bottom, env(safe-area-inset-bottom)));
+}
+.ov-grid {
+  display: grid;
+  gap: 6px;
+  grid-auto-flow: column;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: repeat(var(--ov-rows), minmax(0, 1fr));
+  max-height: calc(var(--ov-rows) * 112px + (var(--ov-rows) - 1) * 6px);
+  list-style: none;
+  margin-left: 0;
+  margin-right: 0;
+  padding: 0;
+}
+.ov-grid[data-cols="2"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  max-height: calc(var(--ov-rows) * 104px + (var(--ov-rows) - 1) * 6px);
+}
+.ov-card {
+  position: relative;
+  min-width: 0;
+  container-type: size;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.03);
+  transition: opacity 200ms ease, border-color 200ms ease, background-color 200ms ease;
+}
+.ov-card[data-current] { border-color: rgba(34, 197, 94, 0.45); background: rgba(34, 197, 94, 0.06); }
+.ov-card[data-muted] { opacity: 0.5; }
+.ov-card[data-dim] { opacity: 0.32; }
+.ov-card[data-lit] {
+  border-color: rgba(74, 222, 128, 0.6);
+  background: rgba(34, 197, 94, 0.07);
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.1);
+}
+/* Superset: a sky edge on both halves, joined across the gap. */
+.ov-card[data-ss] { box-shadow: inset 2px 0 0 rgba(125, 211, 252, 0.7); }
+.ov-card[data-ss][data-lit] { box-shadow: inset 2px 0 0 rgba(125, 211, 252, 0.7), 0 0 0 3px rgba(34, 197, 94, 0.1); }
+.ov-card[data-link-below]::after {
+  content: '';
+  position: absolute;
+  left: -1px;
+  bottom: -8px;
+  width: 2px;
+  height: 9px;
+  background: rgba(125, 211, 252, 0.7);
+}
+.ov-hit {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  transition: background-color 150ms ease;
+}
+@media (hover: hover) { .ov-hit:not(:disabled):hover { background: rgba(255, 255, 255, 0.03); } }
+.ov-hit:not(:disabled):active { background: rgba(255, 255, 255, 0.06); }
+.ov-body {
+  position: relative;
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 12px 0 14px;
+  pointer-events: none;
+}
+.ov-head { display: flex; min-width: 0; align-items: center; gap: 8px; }
+.ov-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 19px;
+  line-height: 1.15;
+  color: var(--text);
+}
+.ov-status { flex-shrink: 0; font-size: 12px; font-weight: 500; }
+.ov-check {
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--primary);
+  color: #04110a;
+}
+.ov-line { display: flex; min-width: 0; align-items: center; gap: 8px; }
+.ov-lights { display: flex; flex-shrink: 0; gap: 4px; }
+.ov-light { width: 8px; height: 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.16); }
+.ov-light[data-kind="logged"] { background: var(--primary); box-shadow: 0 0 6px rgba(34, 197, 94, 0.5); }
+.ov-light[data-kind="pending"] {
+  background: rgba(34, 197, 94, 0.25);
+  box-shadow: inset 0 0 0 1.5px var(--primary-hi);
+  animation: liveDot 1.6s ease-in-out infinite;
+}
+.ov-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--bone, var(--text));
+}
+.ov-hint { font-family: var(--font-geist-sans), system-ui, sans-serif; font-weight: 400; color: var(--muted); }
+.ov-chips { display: flex; min-width: 0; gap: 4px; overflow: hidden; }
+.ov-chip {
+  position: relative;
+  display: inline-flex;
+  height: 24px;
+  flex-shrink: 0;
+  align-items: center;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(74, 222, 128, 0.65);
+  background: rgba(34, 197, 94, 0.1);
+  color: var(--primary-hi);
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  pointer-events: auto;
+}
+.ov-chip::before { content: ''; position: absolute; inset: -8px -2px; }
+.ov-chip[aria-pressed="true"] { background: rgba(34, 197, 94, 0.28); color: var(--text); }
+.ov-chip[data-flag],
+.ov-chip[data-missing] { border-color: rgba(251, 191, 36, 0.6); background: rgba(251, 191, 36, 0.1); color: var(--warn); }
+.ov-note { flex-shrink: 0; font-size: 12px; color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .ov-light[data-kind="pending"] { animation: none; } }
+
+/* Narrow cards (two columns). */
+@container (max-width: 260px) {
+  .ov-body { padding: 0 10px 0 12px; gap: 5px; }
+  .ov-name { font-size: 15px; }
+  .ov-status { font-size: 11px; }
+  .ov-text { font-size: 12px; }
+  .ov-chip { height: 22px; padding: 0 6px; font-size: 11.5px; }
+}
+/* Tall narrow cards: long names may take two lines. */
+@container (max-width: 260px) and (min-height: 74px) {
+  .ov-name { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.12; }
+}
+/* Short cards (15 exercises on an iPhone SE). */
+@container (max-height: 58px) {
+  .ov-body { gap: 4px; }
+  .ov-name { font-size: 13.5px; }
+  .ov-light { width: 7px; height: 7px; }
+  .ov-lights { gap: 3px; }
+  .ov-check { width: 16px; height: 16px; }
+}
+

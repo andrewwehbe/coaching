@@ -9,6 +9,8 @@ import { VOICE_MODEL } from './config';
 import { unglueFor } from './numbers';
 import { buildUserMessage, dropEchoedSets, LOG_DRAFT_TOOL, SYSTEM_PROMPT, toolOutputToDraft } from './prompt';
 import type { VoiceContext, VoiceDraft } from './types';
+import { repairFalseAmbiguity } from './workout-local-parser';
+import { parseWorkoutWithClaude, type ClaudeWorkoutResult, type WorkoutParse, type WorkoutParseContext } from './workout-parse';
 
 export type ClaudeParseResult = {
   draft: VoiceDraft;
@@ -56,4 +58,18 @@ export async function parseWithClaude(
       outputTokens: response.usage.output_tokens,
     },
   };
+}
+
+/**
+ * Whole-workout parse (workout-parse.ts) on the shared client, plus the
+ * deterministic false-ambiguity repair. Throws on failure.
+ */
+export async function parseWorkoutVoice(
+  transcript: string,
+  ctx: WorkoutParseContext,
+  draft?: WorkoutParse | null,
+  anthropic: Pick<Anthropic, 'messages'> = client(),
+): Promise<ClaudeWorkoutResult> {
+  const r = await parseWorkoutWithClaude(transcript, ctx, anthropic, draft);
+  return { ...r, parse: repairFalseAmbiguity(r.parse, ctx) };
 }

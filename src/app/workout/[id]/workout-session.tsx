@@ -1,16 +1,15 @@
 'use client';
 
-import { useEffect, useRef, useState, useId, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { Cue } from '@/lib/cue';
 import { priorSetFor } from '@/lib/last-session';
 import { SelfNoteCard } from './self-note-card';
 import { RestTimer } from '@/components/rest-timer';
-import { Button, TextareaField, toast } from '@/components/ui';
+import { toast } from '@/components/ui';
 import { cancelHeld, enqueueAndSend, enqueueHeld, sendHeld, type HeldWrite } from '@/lib/offline-queue';
 import { MAX_VIDEO_BYTES } from '@/lib/config';
-import { applyClosed, readClosed, rememberClosed } from '@/lib/closed-exercises';
-import { toggleWeightSign } from '@/lib/weight';
+import { applyClosed, readClosed } from '@/lib/closed-exercises';
 import { UNDO_WINDOW_MS, voiceLoggingEnabled } from '@/lib/voice/config';
 import {
   applyBodiesToState,
@@ -29,15 +28,16 @@ import {
 } from '@/lib/workout-flow';
 import type { DraftPain, DraftSkip, VoiceDraft } from '@/lib/voice/types';
 import { PrOverlay } from './pr-overlay';
-import { VoiceLogger, type VoiceRecord } from './voice/voice-logger';
+import type { VoiceRecord } from './voice/voice-logger';
+import { BigMinutes, BigNumbers, fillVars, lastShort, SetTools, Spacer, SupersetLine, type VideoCtl } from './logger-parts';
+import { WorkoutOverview } from './overview';
+import type { WorkoutParse } from '@/lib/voice/workout-parse';
 import {
   CoachNoteCard,
   DeloadCard,
   DoneScreen,
   EndSessionSheet,
-  ExerciseHeading,
   ExercisePager,
-  LastTimeLine,
   NoExercisesScreen,
   PainModal,
   QuietAction,
@@ -66,7 +66,7 @@ export type ExerciseState = ExerciseCore & {
  * review another exercise no longer wipes a half-typed entry — the old
  * version kept ONE set of form states and reset them on every navigation.
  */
-type Draft = {
+export type Draft = {
   weight: string;
   unit: 'kg' | 'lb';
   reps: string;
@@ -92,58 +92,6 @@ function emptyDraft(unit: 'kg' | 'lb'): Draft {
   };
 }
 
-/**
- * Superset header: both lifts side by side with the active one lit, plus the
- * round counter. A superset is one set of each then rest, so "round" is the
- * number that matters, not each exercise's own set count.
- */
-function SupersetPanel({
-  a,
-  b,
-  activeId,
-}: {
-  a: ExerciseState;
-  b: ExerciseState;
-  activeId: string;
-}) {
-  const rounds = Math.max(a.prescribedSets ?? 0, b.prescribedSets ?? 0);
-  const round = Math.min(a.sets.length, b.sets.length) + 1;
-  return (
-    <section
-      aria-label="Superset"
-      className="mt-4 flex items-stretch overflow-hidden rounded-[14px] border border-accent/40 bg-accent/[0.06]"
-    >
-      {/* One band: the round on the left, the two lifts beside it. */}
-      <div className="flex shrink-0 flex-col justify-center gap-0.5 border-r border-accent/25 px-3">
-        <span className="text-[10px] uppercase tracking-[0.2em] text-accent font-medium">Superset</span>
-        <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-accent tabular-nums">
-          Round {Math.min(round, rounds || round)}
-          {rounds > 0 ? `/${rounds}` : ''}
-        </span>
-      </div>
-      {[a, b].map((ex, i) => {
-        const active = ex.id === activeId;
-        return (
-          <div
-            key={ex.id}
-            className={`min-w-0 flex-1 px-3 py-2 ${i > 0 ? 'border-l border-accent/25' : ''} ${active ? 'bg-accent/10' : ''}`}
-            aria-current={active ? 'step' : undefined}
-          >
-            <p className={`truncate text-xs font-medium leading-snug ${active ? 'text-text' : 'text-muted'}`}>
-              {ex.name}
-            </p>
-            <p className="mt-0.5 font-mono text-[10px] tabular-nums text-faint">
-              {ex.sets.length}
-              {ex.prescribedSets != null ? `/${ex.prescribedSets}` : ''} sets
-              {active ? ' · now' : ''}
-            </p>
-          </div>
-        );
-      })}
-    </section>
-  );
-}
-
 export function WorkoutSession({
   workoutId,
   dayLabel,
@@ -151,6 +99,8 @@ export function WorkoutSession({
   isDeload,
   logMode,
   exercises,
+  initialExerciseId,
+  devVoice,
 }: {
   workoutId: string;
   dayLabel: string;
@@ -163,6 +113,14 @@ export function WorkoutSession({
    */
   logMode?: 'sets' | 'best';
   exercises: ExerciseState[];
+  /**
+   * Open straight into the logger on this exercise (?ex=<id>: a reload or a
+   * link back into a set in progress). Without it the workout opens on the
+   * overview.
+   */
+  initialExerciseId?: string | null;
+  /** DEV PREVIEW ONLY: canned whole-workout voice (mic forced on). */
+  devVoice?: { parse: (t: string) => Promise<WorkoutParse>; initialPending?: WorkoutParse };
 }) {
   const bestMode = logMode === 'best';
   // "Done" is counted (logged sets vs planned sets), never read from the
@@ -182,9 +140,31 @@ export function WorkoutSession({
   // lands back on it). After they log a final set / skip / pain / "done",
   // we auto-advance to the next unfinished one.
   const [currentIdx, setCurrentIdx] = useState(() => {
+    const linked = initialExerciseId ? exercises.findIndex((e) => e.id === initialExerciseId) : -1;
+    if (linked >= 0) return linked;
     const i = exercises.findIndex((e) => !isExerciseFinished(e, bestMode));
     return i >= 0 ? i : 0;
   });
+  // The overview is where a workout opens; a card opens the logger. The
+  // logger's place is kept in the URL (?ex=), so the phone's back gesture
+  // returns to the overview and a reload lands back on the same exercise.
+  const [view, setView] = useState<'overview' | 'logger'>(() =>
+    initialExerciseId && exercises.some((e) => e.id === initialExerciseId) ? 'logger' : 'overview',
+  );
+  useEffect(() => {
+    const onPop = () => {
+      const id = new URLSearchParams(window.location.search).get('ex');
+      const i = id ? stateRef.current.findIndex((e) => e.id === id) : -1;
+      if (i >= 0) {
+        setCurrentIdx(i);
+        setView('logger');
+      } else {
+        setView('overview');
+      }
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
   // "Done with this exercise" lives on the phone (nothing on the server
   // says it): merge it back after a reload, so a closed exercise stays done,
   // the progress count holds, and the done screen can still come.
@@ -202,6 +182,46 @@ export function WorkoutSession({
   }, [workoutId, bestMode]);
 
   const current = state[currentIdx] ?? null;
+  const stateRef = useRef(state);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+  // The URL follows the exercise on screen (auto-advance, ‹ ›), replacing
+  // the entry: one back gesture still lands on the overview.
+  useEffect(() => {
+    if (view !== 'logger' || !current) return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('ex') === current.id) return;
+    url.searchParams.set('ex', current.id);
+    window.history.replaceState(window.history.state, '', url);
+  }, [view, current]);
+
+  const openExercise = useCallback(
+    (id: string) => {
+      const i = state.findIndex((e) => e.id === id);
+      if (i < 0) return;
+      setCurrentIdx(i);
+      setView('logger');
+      const url = new URL(window.location.href);
+      url.searchParams.set('ex', id);
+      window.history.pushState({ ex: id }, '', url);
+    },
+    [state],
+  );
+  const backToOverview = useCallback(() => {
+    setResting(false);
+    // Came from the overview in this visit: step back in history, so the
+    // phone's own back gesture and this button agree. A deep link or a
+    // reload has no overview entry to go back to: swap the URL instead.
+    if ((window.history.state as { ex?: string } | null)?.ex) {
+      window.history.back();
+      return;
+    }
+    const url = new URL(window.location.href);
+    url.searchParams.delete('ex');
+    window.history.replaceState(null, '', url);
+    setView('overview');
+  }, []);
   const completedCount = state.filter(finished).length;
   const allDone = state.length > 0 && completedCount === state.length;
   // Read by timers that outlive a render (the voice undo window).
@@ -446,37 +466,16 @@ export function WorkoutSession({
     })();
   }
 
-  function addExtraSet() {
-    if (!current) return;
-    // Just clear "isLastPrescribed" by allowing another submit cycle.
-    // We do this by NOT marking the exercise complete and letting the user
-    // submit another set above the prescribed count.
-    clearDraft(current.id);
-  }
-
-  function moveToNextExercise() {
-    if (!current) return;
-    // Manual "I'm done with this exercise" — same effect as auto-advance.
-    // `closed` keeps it done although fewer sets than planned are logged,
-    // and is remembered on the phone so a reload keeps it closed.
-    rememberClosed(workoutId, current.id);
-    setState((prev) => {
-      const next = prev.map((e) =>
-        e.id === current.id ? { ...e, logStatus: 'completed' as const, closed: true } : e
-      );
-      setCurrentIdx((idx) => nextOpenIdx(next, idx, finished));
-      return next;
-    });
-    clearDraft(current.id);
-  }
-
   // ---- Voice logging ----
   // A confirmed voice draft is applied optimistically like a manual save.
   // Its writes are persisted to the offline queue (IndexedDB) right away but
   // HELD for UNDO_WINDOW_MS, so "Undo" is a true undo (there is no
   // delete-set endpoint) and closing the app inside the window loses
   // nothing: the next open sends them. Leaving the page sends at once.
-  const voiceOn = voiceLoggingEnabled() && !bestMode;
+  // The whole-workout mic on the overview: off until the whole-workout
+  // parse route ships (NEXT_PUBLIC_WORKOUT_VOICE=on turns it on early).
+  const voiceOn =
+    !bestMode && (!!devVoice || (voiceLoggingEnabled() && process.env.NEXT_PUBLIC_WORKOUT_VOICE === 'on'));
   const [undoLabel, setUndoLabel] = useState<string | null>(null);
   const pendingVoiceRef = useRef<{ send: () => void; revert: () => void } | null>(null);
   const inflightVoiceRef = useRef<Promise<void> | null>(null);
@@ -790,6 +789,11 @@ export function WorkoutSession({
   }
 
   const noSetsLogged = state.every((e) => e.sets.length === 0);
+  // DEV PREVIEW: the canned proposal shows on the first overview only.
+  const devPendingRef = useRef(devVoice?.initialPending);
+  useEffect(() => {
+    devPendingRef.current = undefined;
+  }, []);
 
   if (doneNow || allDone) {
     return (
@@ -807,283 +811,12 @@ export function WorkoutSession({
     return <NoExercisesScreen />;
   }
 
-  const isFirstSetOverall = state.every((e) => e.sets.length === 0);
+  // The exercise the overview lights: the one on the logger, unless it is
+  // done, then the next one still open.
+  const highlightIdx = finished(current) ? nextOpenIdx(state, currentIdx, finished) : currentIdx;
 
-  // Ordered pair (by position) so the panel doesn't flip left/right as the
-  // active half changes.
-  const pairIdx = supersetPartnerIdx(state, currentIdx);
-  const supersetPair: [ExerciseState, ExerciseState] | null =
-    pairIdx == null
-      ? null
-      : pairIdx < currentIdx
-        ? [state[pairIdx], current]
-        : [current, state[pairIdx]];
-
-  const sortedSets = [...current.sets].sort((a, b) => a.setNumber - b.setNumber);
-  const chip = cueChip(current.cue);
-  const editing = draft.editingSetNumber != null;
-  const nums = current.isCardio ? null : formNumbers();
-  const canLog = current.isCardio
-    ? num(draft.cardioMin) != null
-    : nums != null && nums.weight != null && nums.reps != null;
-  const logAction = bestMode
-    ? editing
-      ? 'Save best set'
-      : 'Log best set'
-    : editing
-      ? `Save set ${setNumber}`
-      : isLastPrescribed
-        ? 'Log final set'
-        : 'Log set';
-  // Empty fields with a suggestion: the button names the numbers it will
-  // log, so it reads as ready (never as a greyed-out button next to faint
-  // numbers). Nothing to suggest and nothing typed: it says what it needs.
-  const logLabel = !canLog
-    ? current.isCardio
-      ? 'Type the minutes'
-      : 'Type weight and reps'
-    : nums?.fromSuggestion
-      ? `${logAction} · ${fmtW(nums.weight)} ${draft.unit} × ${nums.reps}`
-      : logAction;
-
-  // "Same as last" only shows when it would log something other than what
-  // the green button already says (typed numbers, or a different
-  // suggestion): otherwise it is the same set, spelled out twice.
-  const lastLogged = sortedSets[sortedSets.length - 1] ?? null;
-  const sameAsPrev =
-    !bestMode &&
-    !current.isCardio &&
-    !editing &&
-    lastLogged != null &&
-    lastLogged.weight != null &&
-    lastLogged.reps != null &&
-    !(
-      nums?.fromSuggestion &&
-      draft.weight.trim() === '' &&
-      draft.reps.trim() === '' &&
-      nums.weight === lastLogged.weight &&
-      nums.reps === lastLogged.reps &&
-      (lastLogged.unit ?? draft.unit) === draft.unit
-    )
-      ? lastLogged
-      : null;
-
-  const painAction = (
-    <QuietAction tone="danger" onClick={() => setModal({ kind: 'pain', exerciseId: current.id, name: current.name })}>
-      Report pain
-    </QuietAction>
-  );
-  const skipAction = (
-    <QuietAction onClick={() => setModal({ kind: 'skip', exerciseId: current.id, name: current.name })}>
-      Skip exercise
-    </QuietAction>
-  );
-  const exerciseAction =
-    !bestMode && isLastPrescribed ? (
-      <QuietAction onClick={addExtraSet}>Add an extra set</QuietAction>
-    ) : !bestMode && current.sets.length > 0 && !isLastPrescribed ? (
-      <QuietAction onClick={moveToNextExercise}>Done with this exercise</QuietAction>
-    ) : null;
-
-  const selfNote = (
-    <SelfNoteCard
-      key={current.id}
-      workoutId={workoutId}
-      exerciseId={current.id}
-      note={current.selfNote}
-      className="ml-auto"
-      onChange={(note) =>
-        setState((prev) => prev.map((e) => (e.id === current.id ? { ...e, selfNote: note } : e)))
-      }
-    />
-  );
-
-  return (
-    <main
-      className={`flex flex-1 flex-col px-6 pt-2 max-w-md w-full mx-auto ${voiceOn ? 'pb-24 short:pb-16' : 'pb-6'}`}
-    >
-      <SessionChrome
-        dayLabel={dayLabel}
-        completedCount={completedCount}
-        total={state.length}
-        onEnd={() => setModal({ kind: 'end' })}
-        online={online}
-        pending={pending}
-      />
-
-      {supersetPair && (
-        <SupersetPanel a={supersetPair[0]} b={supersetPair[1]} activeId={current.id} />
-      )}
-
-      <div className="mt-5 short:mt-3">
-        <ExerciseHeading
-          ex={current}
-          done={finished(current)}
-          total={state.length}
-          pager={
-            <ExercisePager
-              currentIdx={currentIdx}
-              total={state.length}
-              onPrev={() => setCurrentIdx((i) => Math.max(0, i - 1))}
-              onNext={() => setCurrentIdx((i) => Math.min(state.length - 1, i + 1))}
-            />
-          }
-        />
-      </div>
-
-      <div className="mt-3 space-y-2 short:mt-2">
-        {/* "+ Note to self" rides on the last-time line: the note, once
-            written, shows in this block too. */}
-        <LastTimeLine
-          prior={current.priorSets}
-          isCardio={current.isCardio}
-          trailing={current.selfNote ? null : selfNote}
-        />
-        {/* Read before the set, so it sits with the exercise, not under the logger. */}
-        <CoachNoteCard note={current.coachNote} />
-        {current.selfNote && selfNote}
-        {isDeload && <DeloadCard />}
-        {/* Warm-ups are not logged (no warm-up set type: set 1 is the
-            first working set), so the card says so and never contradicts
-            the Log button's working numbers. */}
-        {isFirstSetOverall && (
-          <p className="coach-quote border-warn/60! text-sm leading-snug text-text">
-            <span className="lab mr-2 text-warn">Warm up</span>
-            One light set first, don&apos;t log it.
-          </p>
-        )}
-      </div>
-
-      <section className="glass mt-4 px-5 pt-4 pb-2 short:mt-3 short:pt-3" aria-label="Log a set">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="lab text-text">
-            {bestMode
-              ? draft.editingSetNumber != null
-                ? 'Edit best set'
-                : 'Best set'
-              : draft.editingSetNumber != null
-                ? `Edit set ${setNumber}`
-                : current.prescribedSets
-                  ? `Set ${setNumber} of ${current.prescribedSets}`
-                  : `Set ${setNumber}`}
-          </h2>
-          {draft.editingSetNumber != null ? (
-            <QuietAction onClick={() => clearDraft(current.id)}>Cancel edit</QuietAction>
-          ) : (
-            chip && <span className={`chip ${chip.tone === 'sky' ? 'chip-sky' : ''}`}>{chip.text}</span>
-          )}
-        </div>
-
-        {current.isCardio ? (
-          <BigMinutes
-            value={draft.cardioMin}
-            cardioType={current.cardioType}
-            onChange={(v) => patchDraft(current.id, { cardioMin: v })}
-          />
-        ) : (
-          <BigNumbers
-            draft={draft}
-            suggestWeight={suggestion?.weight ?? null}
-            suggestReps={suggestion?.reps ?? null}
-            onPatch={(patch) => patchDraft(current.id, patch)}
-          />
-        )}
-
-        <button
-          type="button"
-          className="btn-glow mt-4 w-full short:mt-3"
-          onClick={() => submitSet()}
-          disabled={!canLog}
-        >
-          {logLabel}
-        </button>
-
-        <MoreFields
-          draft={draft}
-          isCardio={current.isCardio}
-          onPatch={(patch) => patchDraft(current.id, patch)}
-          leading={
-            sameAsPrev ? (
-              <QuietAction onClick={() => submitSet({ useLast: true })}>
-                Same as last ({fmtW(sameAsPrev.weight)} {sameAsPrev.unit ?? ''} × {sameAsPrev.reps})
-              </QuietAction>
-            ) : (
-              exerciseAction
-            )
-          }
-          video={
-            <VideoUpload
-              videoUrl={draft.videoUrl}
-              busy={videoBusy}
-              progress={videoProgress}
-              error={draft.videoError}
-              onPick={uploadVideo}
-              onClear={() => patchDraft(current.id, { videoUrl: null })}
-            />
-          }
-        />
-      </section>
-
-      {sortedSets.length > 0 && (
-        <ul className="mt-1" aria-label={bestMode ? 'Best set' : 'Logged sets'}>
-          {sortedSets.map((s) => {
-            const isEditingThis = draft.editingSetNumber === s.setNumber;
-            const delta = deltaVsLast(s, current.priorSets, { prescribedSets: current.prescribedSets, bestMode });
-            return (
-              <li key={s.setNumber}>
-                <button
-                  type="button"
-                  onClick={() => (isEditingThis ? clearDraft(current.id) : loadSetForEdit(s))}
-                  // 44px tall; 40px on short phones, where the before: layer
-                  // keeps the hit area at 44px.
-                  className={`relative flex min-h-11 w-full items-center gap-3 rounded-[14px] px-2 text-left transition-colors short:min-h-10 before:absolute before:inset-x-0 before:-inset-y-0.5 ${
-                    isEditingThis ? 'bg-primary/10' : 'hover:bg-white/[0.03]'
-                  }`}
-                >
-                  <span className="check-dot">
-                    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-                      <path d="M2.5 6.2l2.3 2.3 4.7-5" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" />
-                    </svg>
-                  </span>
-                  <span className="lab w-12 shrink-0 text-text">{bestMode ? 'Best' : `Set ${s.setNumber}`}</span>
-                  <span className="num text-[15px] font-medium">{describeLogged(s, current.isCardio)}</span>
-                  <span className="ml-auto flex items-center gap-2">
-                    {delta && <span className="chip">{delta}</span>}
-                    <span className={`lab ${isEditingThis ? 'text-primary-hi' : ''}`}>
-                      {isEditingThis ? 'Editing' : 'Edit'}
-                    </span>
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-
-      {/* Quiet actions for this exercise. With voice on, pain and skip sit
-          either side of the mic (VoiceLogger's dock), and "Done with this
-          exercise" sits in the card's quiet row unless "Same as last" has it. */}
-      {((sameAsPrev && exerciseAction) || !voiceOn) && (
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 px-1">
-          {!voiceOn && painAction}
-          {!voiceOn && skipAction}
-          {sameAsPrev && exerciseAction}
-        </div>
-      )}
-
-      {voiceOn && (
-        <VoiceLogger
-          workoutId={workoutId}
-          exercises={state}
-          currentId={current.id}
-          currentSetNumber={nextSetNumber(current.sets)}
-          defaultUnit={draft.unit}
-          onCommit={commitVoiceDraft}
-          dockStart={painAction}
-          dockEnd={skipAction}
-        />
-      )}
-
+  const overlays = (
+    <>
       {/* A voice log's rest starts only when this window closes; z-[55]
           still keeps Undo reachable over a rest timer a manual set started
           meanwhile (the timer is z-50). */}
@@ -1139,6 +872,277 @@ export function WorkoutSession({
           onClose={() => setModal({ kind: 'none' })}
         />
       )}
+    </>
+  );
+
+  if (view === 'overview') {
+    return (
+      <>
+        <WorkoutOverview
+          workoutId={workoutId}
+          dayLabel={dayLabel}
+          exercises={state}
+          finished={finished}
+          highlightId={state[highlightIdx]?.id ?? null}
+          completedCount={completedCount}
+          onOpen={openExercise}
+          onEnd={() => setModal({ kind: 'end' })}
+          online={online}
+          pending={pending}
+          voiceOn={voiceOn}
+          defaultUnit={lastUnitRef.current}
+          onCommit={commitVoiceDraft}
+          parseWorkout={devVoice?.parse}
+          initialPending={devPendingRef.current}
+        />
+        {overlays}
+      </>
+    );
+  }
+
+  // Ordered pair (by position), for the superset line.
+  const pairIdx = supersetPartnerIdx(state, currentIdx);
+  const supersetPair: [ExerciseState, ExerciseState] | null =
+    pairIdx == null
+      ? null
+      : pairIdx < currentIdx
+        ? [state[pairIdx], current]
+        : [current, state[pairIdx]];
+
+  const sortedSets = [...current.sets].sort((a, b) => a.setNumber - b.setNumber);
+  const chip = cueChip(current.cue);
+  const editing = draft.editingSetNumber != null;
+  const nums = current.isCardio ? null : formNumbers();
+  const canLog = current.isCardio
+    ? num(draft.cardioMin) != null
+    : nums != null && nums.weight != null && nums.reps != null;
+  const logAction = bestMode
+    ? editing
+      ? 'Save best set'
+      : 'Log best set'
+    : editing
+      ? `Save set ${setNumber}`
+      : isLastPrescribed && (current.prescribedSets ?? 0) > 1
+        ? 'Log final set'
+        : 'Log set';
+  // Empty fields with a suggestion: the button names the numbers it will
+  // log, so it reads as ready (never as a greyed-out button next to faint
+  // numbers). Nothing to suggest and nothing typed: it says what it needs.
+  const logLabel = !canLog
+    ? current.isCardio
+      ? 'Type the minutes'
+      : 'Type weight and reps'
+    : nums?.fromSuggestion
+      ? `${logAction} · ${fmtW(nums.weight)} ${draft.unit} × ${nums.reps}`
+      : logAction;
+
+  const status =
+    current.logStatus === 'skipped'
+      ? { text: 'skipped', tone: 'text-muted' }
+      : current.logStatus === 'pain'
+        ? { text: 'pain reported', tone: 'text-warn' }
+        : current.painReportedAndContinuing
+          ? { text: 'go carefully', tone: 'text-warn' }
+          : finished(current)
+            ? { text: 'done', tone: 'text-primary-hi' }
+            : null;
+  const last = lastShort(current.priorSets, current.isCardio);
+
+  const videoCtl: VideoCtl = {
+    url: draft.videoUrl,
+    busy: videoBusy,
+    progress: videoProgress,
+    error: draft.videoError,
+    onPick: uploadVideo,
+    onClear: () => patchDraft(current.id, { videoUrl: null }),
+  };
+
+  return (
+    <main className="logger-ui mx-auto flex w-full max-w-md flex-1 flex-col px-6 pt-2 pb-4">
+      <SessionChrome
+        dayLabel={dayLabel}
+        completedCount={completedCount}
+        total={state.length}
+        onEnd={() => setModal({ kind: 'end' })}
+        online={online}
+        pending={pending}
+        center={`Exercise ${currentIdx + 1} of ${state.length}`}
+        centerShort={`${currentIdx + 1} of ${state.length}`}
+        backLabel="All exercises"
+        onBack={backToOverview}
+        endLabel="End workout"
+      />
+
+      <header className="mt-4 short:mt-2.5">
+        {/* The name gets the full width (long names wrap); prev/next sit at
+            the end of the "Last" line below it. */}
+        <h1 className="serif text-[32px] leading-[1.08] short:text-[28px]">{current.name}</h1>
+        <div className="mt-0.5 flex min-h-11 items-center gap-2">
+          <p className="min-w-0 flex-1 text-sm text-muted">
+            {last && (
+              <>
+                Last <span className="num font-medium text-bone">{last}</span>
+              </>
+            )}
+            {status && (
+              <span className={status.tone}>
+                {last ? ' · ' : ''}
+                {status.text}
+              </span>
+            )}
+          </p>
+          <div className="-my-2 -mr-2 shrink-0">
+            <ExercisePager
+              currentIdx={currentIdx}
+              total={state.length}
+              onPrev={() => setCurrentIdx((i) => Math.max(0, i - 1))}
+              onNext={() => setCurrentIdx((i) => Math.min(state.length - 1, i + 1))}
+            />
+          </div>
+        </div>
+      </header>
+
+      {supersetPair && (
+        <div className="mt-1.5">
+          <SupersetLine
+            ex={current}
+            pair={supersetPair}
+            onJump={(id) => {
+              const i = state.findIndex((e) => e.id === id);
+              if (i >= 0) setCurrentIdx(i);
+            }}
+          />
+        </div>
+      )}
+
+      {(current.coachNote || current.selfNote || isDeload) && (
+        <div className="mt-3 space-y-2 short:mt-2">
+          {/* Read before the set, so it sits with the exercise. */}
+          <CoachNoteCard note={current.coachNote} />
+          {current.selfNote && (
+            <SelfNoteCard
+              key={current.id}
+              workoutId={workoutId}
+              exerciseId={current.id}
+              note={current.selfNote}
+              onChange={(note) =>
+                setState((prev) => prev.map((e) => (e.id === current.id ? { ...e, selfNote: note } : e)))
+              }
+            />
+          )}
+          {isDeload && <DeloadCard />}
+        </div>
+      )}
+
+      {/* The set block fills the rest of the phone: sizes grow with the
+          spare height (globals.css, .set-fill), the spacers share what is
+          left, and each logged row takes its height back from the growth. */}
+      <section
+        className="set-fill flex flex-1 flex-col"
+        style={fillVars(draft, suggestion, sortedSets.length)}
+        aria-label="Log a set"
+      >
+        <Spacer min="min-h-4 short:min-h-3" />
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <h2 className="lab text-text">
+            {bestMode
+              ? editing
+                ? 'Edit best set'
+                : 'Best set'
+              : editing
+                ? `Edit set ${setNumber}`
+                : current.prescribedSets
+                  ? `Set ${setNumber} of ${current.prescribedSets}`
+                  : `Set ${setNumber}`}
+          </h2>
+          {editing ? (
+            <button
+              type="button"
+              data-act="quiet-sm"
+              onClick={() => clearDraft(current.id)}
+            >
+              Cancel edit
+            </button>
+          ) : (
+            chip && <span className={`chip ${chip.tone === 'sky' ? 'chip-sky' : ''}`}>{chip.text}</span>
+          )}
+        </div>
+        <Spacer min="min-h-3 short:min-h-2" />
+        {current.isCardio ? (
+          <BigMinutes
+            draft={draft}
+            cardioType={current.cardioType}
+            onPatch={(patch) => patchDraft(current.id, patch)}
+          />
+        ) : (
+          <BigNumbers draft={draft} suggestion={suggestion} onPatch={(patch) => patchDraft(current.id, patch)} />
+        )}
+        <Spacer min="min-h-3.5 short:min-h-3" />
+        <button type="button" className="btn-glow set-log w-full" onClick={() => submitSet()} disabled={!canLog}>
+          {logLabel}
+        </button>
+        <Spacer min="min-h-2.5 short:min-h-2" />
+        <SetTools
+          key={`${current.id}-${current.sets.length}`}
+          draft={draft}
+          onPatch={(patch) => patchDraft(current.id, patch)}
+          isCardio={current.isCardio}
+          suggestion={suggestion}
+          video={videoCtl}
+        />
+
+        {sortedSets.length > 0 && (
+          <>
+            <Spacer min="min-h-2" />
+            <ul aria-label={bestMode ? 'Best set' : 'Logged sets'}>
+              {sortedSets.map((s) => {
+                const isEditingThis = draft.editingSetNumber === s.setNumber;
+                const delta = deltaVsLast(s, current.priorSets, { prescribedSets: current.prescribedSets, bestMode });
+                return (
+                  <li key={s.setNumber}>
+                    <button
+                      type="button"
+                      onClick={() => (isEditingThis ? clearDraft(current.id) : loadSetForEdit(s))}
+                      // 44px tall; 40px on short phones, where the before: layer
+                      // keeps the hit area at 44px.
+                      className={`relative flex min-h-11 w-full items-center gap-3 rounded-[14px] px-2 text-left transition-colors short:min-h-10 before:absolute before:inset-x-0 before:-inset-y-0.5 ${
+                        isEditingThis ? 'bg-primary/10' : 'hover:bg-white/[0.03]'
+                      }`}
+                    >
+                      <span className="check-dot">
+                        <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                          <path d="M2.5 6.2l2.3 2.3 4.7-5" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" />
+                        </svg>
+                      </span>
+                      <span className="lab w-12 shrink-0 text-text">{bestMode ? 'Best' : `Set ${s.setNumber}`}</span>
+                      <span className="num text-[15px] font-medium">{describeLogged(s, current.isCardio)}</span>
+                      <span className="ml-auto flex items-center gap-2">
+                        {delta && <span className="chip">{delta}</span>}
+                        <span data-act="chip" className={isEditingThis ? 'text-primary-hi!' : ''}>
+                          {isEditingThis ? 'Editing' : 'Edit'}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
+
+        <Spacer min="min-h-4 short:min-h-3" />
+        {/* The exercise's quiet way out: pain (red outline) and skip. */}
+        <div data-pill-row className="set-row grid grid-cols-2 gap-2">
+          <QuietAction tone="danger" onClick={() => setModal({ kind: 'pain', exerciseId: current.id, name: current.name })}>
+            Report pain
+          </QuietAction>
+          <QuietAction onClick={() => setModal({ kind: 'skip', exerciseId: current.id, name: current.name })}>
+            Skip exercise
+          </QuietAction>
+        </div>
+      </section>
+
+      {overlays}
     </main>
   );
 }
@@ -1227,248 +1231,4 @@ function deltaVsLast(
   if (dw < 0) return null;
   const dr = s.reps - p.reps;
   return dr > 0 ? `+${dr} rep${dr === 1 ? '' : 's'}` : null;
-}
-
-// ---------------------------------------------------------------------------
-// Inputs
-// ---------------------------------------------------------------------------
-
-/**
- * Big weight and reps, typed in place. The global 16px input floor uses
- * 1em, so the 56px size is set on the wrapper and the input inherits it.
- */
-function BigNumbers({
-  draft,
-  suggestWeight,
-  suggestReps,
-  onPatch,
-}: {
-  draft: Draft;
-  suggestWeight: number | null;
-  suggestReps: number | null;
-  onPatch: (patch: Partial<Draft>) => void;
-}) {
-  const weightId = useId();
-  const repsId = useId();
-  const negative = draft.weight.trim().startsWith('-');
-  return (
-    <div className="mt-3 flex items-stretch short:mt-2">
-      <div className="min-w-0 flex-1">
-        <label htmlFor={weightId} className="sr-only">
-          Weight
-        </label>
-        <div className="text-[56px] leading-none">
-          <input
-            id={weightId}
-            type="text"
-            inputMode="decimal"
-            autoComplete="off"
-            value={draft.weight}
-            placeholder={suggestWeight != null ? fmtW(suggestWeight) : '0'}
-            onChange={(e) => onPatch({ weight: e.target.value })}
-            className="num w-full bg-transparent leading-none text-text placeholder:text-white/20 focus:outline-none"
-          />
-        </div>
-        {/* Each toggle is 44px tall (padding offset by negative margin, so
-            the row looks and sits as before; reaches more down than up so
-            it never covers the bottom of the weight box). */}
-        <div className="mt-2 flex items-center gap-3" role="group" aria-label="Unit">
-          {(['kg', 'lb'] as const).map((u) => (
-            <button
-              key={u}
-              type="button"
-              onClick={() => onPatch({ unit: u })}
-              aria-pressed={draft.unit === u}
-              className={`lab -mx-2 -mt-[7px] -mb-[15px] px-2 pt-[11px] pb-[19px] transition-colors ${draft.unit === u ? 'text-primary-hi' : 'hover:text-text'}`}
-            >
-              {u}
-            </button>
-          ))}
-          {/* The iPhone decimal keypad has no minus key: counterweighted
-              machines (pendulum squat, assisted pull-up) need this. Lit
-              while the weight is negative. */}
-          <button
-            type="button"
-            onClick={() => onPatch({ weight: toggleWeightSign(draft.weight) })}
-            aria-label={negative ? 'Make the weight positive' : 'Make the weight negative (counterweighted machine)'}
-            aria-pressed={negative}
-            title="Negative for counterweighted machines (e.g. pendulum, assisted pull-up)"
-            className={`lab -mx-2 -mt-[7px] -mb-[15px] px-2 pt-[11px] pb-[19px] transition-colors ${negative ? 'text-primary-hi' : 'hover:text-text'}`}
-          >
-            ±
-          </button>
-        </div>
-      </div>
-      <div className="mx-4 w-px self-center bg-white/[0.08]" style={{ height: 70 }} />
-      <div className="w-[34%]">
-        <div className="text-[56px] leading-none">
-          <input
-            id={repsId}
-            type="text"
-            inputMode="numeric"
-            autoComplete="off"
-            value={draft.reps}
-            placeholder={suggestReps != null ? String(suggestReps) : '0'}
-            onChange={(e) => onPatch({ reps: e.target.value })}
-            className="num w-full bg-transparent leading-none text-text placeholder:text-white/20 focus:outline-none"
-          />
-        </div>
-        <label htmlFor={repsId} className="lab mt-2 block py-1">
-          Reps
-        </label>
-      </div>
-    </div>
-  );
-}
-
-function BigMinutes({
-  value,
-  cardioType,
-  onChange,
-}: {
-  value: string;
-  cardioType: string | null;
-  onChange: (v: string) => void;
-}) {
-  const id = useId();
-  return (
-    <div className="mt-4">
-      <div className="text-[56px] leading-none">
-        <input
-          id={id}
-          type="text"
-          inputMode="numeric"
-          autoComplete="off"
-          value={value}
-          placeholder="0"
-          onChange={(e) => onChange(e.target.value)}
-          className="num w-full bg-transparent leading-none text-text placeholder:text-white/20 focus:outline-none"
-        />
-      </div>
-      <label htmlFor={id} className="lab mt-2 block">
-        Minutes{cardioType ? ` · ${cardioType}` : ''}
-      </label>
-    </div>
-  );
-}
-
-/** Notes, RIR and video: tucked away until needed. */
-function MoreFields({
-  draft,
-  isCardio,
-  onPatch,
-  video,
-  leading,
-}: {
-  draft: Draft;
-  isCardio: boolean;
-  onPatch: (patch: Partial<Draft>) => void;
-  video: ReactNode;
-  /** A quiet action shown at the start of the same row ("Same as last"). */
-  leading?: ReactNode;
-}) {
-  const hasExtras = !!draft.notes || !!draft.rir || !!draft.videoUrl || !!draft.videoError;
-  const [open, setOpen] = useState(false);
-  const shown = open || hasExtras;
-  const rirId = useId();
-  return (
-    <div>
-      <div className={`flex h-11 items-center ${leading ? 'justify-between' : 'justify-center'}`}>
-        {leading}
-        <QuietAction onClick={() => setOpen((o) => !o)} aria-expanded={shown} className="flex items-center gap-1.5">
-          <span>{isCardio ? 'Note or video' : 'Note, RIR, video'}</span>
-          <span aria-hidden="true">{shown ? '−' : '+'}</span>
-        </QuietAction>
-      </div>
-      {shown && (
-        <div className="mt-1 mb-3 space-y-3">
-          {!isCardio && (
-            <div>
-              <label htmlFor={rirId} className="lab mb-1 block">
-                RIR (optional)
-              </label>
-              <input
-                id={rirId}
-                type="number"
-                inputMode="numeric"
-                value={draft.rir}
-                onChange={(e) => onPatch({ rir: e.target.value })}
-                className="num h-11 w-full rounded-[12px] border border-white/[0.07] bg-white/[0.04] px-3 text-text focus:border-primary/60 focus:outline-none focus:ring-2 focus:ring-primary/20"
-              />
-            </div>
-          )}
-          <TextareaField
-            value={draft.notes}
-            onChange={(e) => onPatch({ notes: e.target.value })}
-            placeholder="Notes (optional)"
-            rows={2}
-          />
-          {video}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function VideoUpload({
-  videoUrl,
-  busy,
-  progress,
-  error,
-  onPick,
-  onClear,
-}: {
-  videoUrl: string | null;
-  busy: boolean;
-  progress: number;
-  error: string | null;
-  onPick: (file: File) => void;
-  onClear: () => void;
-}) {
-  if (videoUrl) {
-    return (
-      <div className="flex items-center justify-between rounded-[var(--r-control)] border border-primary/30 bg-primary/8 px-3 py-2.5 text-sm">
-        <span className="text-primary-hi font-medium">📹 Video attached</span>
-        <Button variant="textlink" onClick={onClear}>
-          Remove
-        </Button>
-      </div>
-    );
-  }
-  if (busy) {
-    return (
-      <div className="rounded-[var(--r-control)] border border-primary/40 bg-primary/8 px-3 py-3 text-sm">
-        <div className="flex items-center justify-between text-primary-hi mb-2">
-          <span>Uploading video…</span>
-          <span className="tabular-nums">{progress}%</span>
-        </div>
-        <div className="h-1.5 w-full rounded-full bg-surface-2 overflow-hidden">
-          <div
-            className="h-full bg-primary transition-all duration-200"
-            style={{ width: `${progress}%` }}
-          />
-        </div>
-        <p className="mt-2 text-xs text-muted">
-          Phone uploads can take up to a minute. Don&apos;t close the app.
-        </p>
-      </div>
-    );
-  }
-  return (
-    <div className="space-y-1">
-      <label className="flex items-center justify-center gap-2 rounded-[var(--r-control)] border border-dashed border-border-strong px-3 py-3 text-sm text-muted cursor-pointer transition-colors hover:border-primary/50 hover:text-text">
-        <span>📹 Add video (optional, ≤ 25 MB)</span>
-        <input
-          type="file"
-          accept="video/*"
-          className="hidden"
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) onPick(f);
-          }}
-        />
-      </label>
-      {error && <p className="text-xs text-danger px-1">{error}</p>}
-    </div>
-  );
 }

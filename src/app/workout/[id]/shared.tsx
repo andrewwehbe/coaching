@@ -391,6 +391,11 @@ export function SessionChrome({
   onEnd,
   online,
   pending,
+  center,
+  centerShort,
+  backLabel,
+  onBack,
+  endLabel = 'End session',
 }: {
   dayLabel: string;
   completedCount: number;
@@ -399,8 +404,75 @@ export function SessionChrome({
   onEnd: () => void;
   online: boolean;
   pending: number;
+  /**
+   * Overview and logger: this text centred in the bar ("Full Body 2",
+   * "Exercise 3 of 15"), the back control on the left, End on the right.
+   */
+  center?: string;
+  /** The centre text on narrow phones (under 400px), where both pills leave less room. */
+  centerShort?: string;
+  /** Words of the back control (default: the day name). */
+  backLabel?: string;
+  /** Back stays in the workout (the logger's "All exercises"); else it links home. */
+  onBack?: () => void;
+  endLabel?: string;
 }) {
   const home = useWorkoutHome();
+  if (center != null) {
+    const back = onBack ? (
+      <button type="button" onClick={onBack} data-act="back" className="-ml-2 flex h-11 items-center px-2 text-sm text-muted hover:text-text transition-colors">
+        <span aria-hidden="true" className="-ml-0.5 text-base leading-none">‹</span>
+        {backLabel ?? dayLabel}
+      </button>
+    ) : (
+      <Link href={home.href} data-act="back" className="-ml-2 flex h-11 items-center px-2 text-sm text-muted hover:text-text transition-colors">
+        <span aria-hidden="true" className="-ml-0.5 text-base leading-none">‹</span>
+        {backLabel ?? home.label}
+      </Link>
+    );
+    return (
+      <>
+        {/* The label is centred on the screen, not between the two buttons. */}
+        <header className="relative flex h-11 items-center justify-between gap-2">
+          {back}
+          <p className="pointer-events-none absolute inset-x-0 mx-auto w-fit max-w-[34%] truncate text-center text-sm text-muted">
+            {centerShort ? (
+              <>
+                <span className="min-[400px]:hidden">{centerShort}</span>
+                <span className="hidden min-[400px]:inline">{center}</span>
+              </>
+            ) : (
+              center
+            )}
+          </p>
+          <button
+            type="button"
+            onClick={onEnd}
+            data-act="end"
+            className="-mr-2 h-11 px-2 text-sm text-faint hover:text-text transition-colors"
+          >
+            {endLabel}
+          </button>
+        </header>
+        <div
+          className="mt-2 h-1 rounded-full bg-white/[0.07]"
+          role="progressbar"
+          aria-label={`${completedCount} of ${total} exercises done`}
+          aria-valuemin={0}
+          aria-valuemax={total}
+          aria-valuenow={completedCount}
+        >
+          <div
+            className="h-full rounded-full bg-primary shadow-[0_0_12px_rgba(34,197,94,0.6)] transition-all duration-500"
+            style={{ width: `${total ? (completedCount / total) * 100 : 0}%` }}
+          />
+        </div>
+        <div className="mt-3 empty:hidden">
+          <OfflineBanner online={online} pending={pending} />
+        </div>
+      </>
+    );
+  }
   // One quiet row (where you came from, the way out) over the progress
   // bar. Prev/Next sit with the exercise label ("Exercise 2 of 8  ‹ ›").
   return (
@@ -592,6 +664,8 @@ export function QuietAction({
       {...rest}
       type="button"
       onClick={onClick}
+      data-act="quiet"
+      data-tone={tone}
       className={`pointer-events-auto relative py-1 text-sm transition-colors before:absolute before:-inset-x-2 before:-inset-y-2.5 ${
         tone === 'danger' ? 'text-danger/85 hover:text-danger' : 'text-muted hover:text-text'
       } ${className}`}

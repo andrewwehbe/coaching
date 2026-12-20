@@ -69,6 +69,36 @@ function join(...parts: string[]): string {
 }
 
 export type CaptureStatus = 'idle' | 'listening' | 'stopping';
+
+/**
+ * Microphone permission, read without prompting. 'prompt' means the browser
+ * will ask on first use: the logger asks first, before any listening, so the
+ * permission prompt never sits on top of a live recording.
+ */
+export type MicState = 'granted' | 'denied' | 'prompt';
+
+/** Remembered only where the Permissions API can't answer (older Safari). */
+const MIC_OK_KEY = 'voice.micGranted';
+function rememberMic(ok: boolean) {
+  try {
+    if (ok) localStorage.setItem(MIC_OK_KEY, '1');
+    else localStorage.removeItem(MIC_OK_KEY);
+  } catch {
+    /* storage blocked: the Permissions API or the prompt still decide */
+  }
+}
+function rememberedMic(): boolean {
+  try {
+    return localStorage.getItem(MIC_OK_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** True where a permission request can be made ahead of listening. */
+export function canAskForMic(): boolean {
+  return typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
+}
 /**
  * 'denied' = the person (or the browser for this site) refused the mic.
  * 'unavailable' = speech recognition is not offered here at all, e.g. an
@@ -111,6 +141,54 @@ export function useVoiceCapture(opts: {
 
   useEffect(() => {
     setSupported(speechCtor() != null);
+  }, []);
+
+  // Mic permission, kept current (it can change in Settings while the page is open).
+  const [mic, setMic] = useState<MicState | null>(null);
+  useEffect(() => {
+    let alive = true;
+    let status: PermissionStatus | null = null;
+    const sync = () => {
+      if (alive && status) setMic(status.state);
+    };
+    (async () => {
+      try {
+        status = await navigator.permissions.query({ name: 'microphone' as PermissionName });
+        sync();
+        status.onchange = sync;
+      } catch {
+        // No Permissions API for the mic: fall back to what worked before.
+        if (alive) setMic(rememberedMic() ? 'granted' : 'prompt');
+      }
+    })();
+    return () => {
+      alive = false;
+      if (status) status.onchange = null;
+    };
+  }, []);
+
+  /**
+   * Asks for the microphone without recording anything: the stream is
+   * released at once (a second live stream next to the recogniser blanks its
+   * transcripts, see above). 'unsupported' = no way to ask ahead here.
+   */
+  const requestMic = useCallback(async (): Promise<MicState | 'unsupported'> => {
+    if (!canAskForMic()) return 'unsupported';
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((t) => t.stop());
+      rememberMic(true);
+      setMic('granted');
+      return 'granted';
+    } catch (e) {
+      const name = (e as { name?: string } | null)?.name;
+      if (name === 'NotAllowedError' || name === 'SecurityError') {
+        rememberMic(false);
+        setMic('denied');
+        return 'denied';
+      }
+      return 'unsupported';
+    }
   }, []);
 
   const clearTimers = useCallback(() => {
@@ -171,6 +249,8 @@ export function useVoiceCapture(opts: {
       lastActivityRef.current = Date.now();
       fastFailsRef.current = 0;
       setText(allWords());
+      // Words came through: the mic is allowed.
+      rememberMic(true);
     };
     rec.onerror = (e) => {
       if (e.error === 'aborted') return;
@@ -186,6 +266,10 @@ export function useVoiceCapture(opts: {
               : 'error';
       problemRef.current = p;
       setProblem(p);
+      if (p === 'denied') {
+        rememberMic(false);
+        setMic('denied');
+      }
       // Permission problems will not fix themselves on a restart.
       if (p === 'denied' || p === 'unavailable') stoppingRef.current = true;
       // Not offered here: show the typing mode from now on.
@@ -294,5 +378,5 @@ export function useVoiceCapture(opts: {
     };
   }, [stop]);
 
-  return { supported, status, text, problem, meter: meterRef, start, stop, cancel };
+  return { supported, status, text, problem, meter: meterRef, start, stop, cancel, mic, requestMic };
 }

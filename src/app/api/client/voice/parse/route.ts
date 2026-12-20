@@ -1,16 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { NextResponse, after } from 'next/server';
-import { cookies } from 'next/headers';
 import { z } from 'zod';
 
-import { SESSION_COOKIE } from '@/lib/auth';
 import { log as logger } from '@/lib/log';
-import { loadOpenClientWorkout } from '@/lib/workout-guard';
 import { claudeAvailable, parseWithClaude } from '@/lib/voice/claude-parser';
-import { MAX_TRANSCRIPT_CHARS, VOICE_MODEL, voiceLoggingEnabled } from '@/lib/voice/config';
+import { MAX_TRANSCRIPT_CHARS, VOICE_MODEL } from '@/lib/voice/config';
 import { loadVoiceContext } from '@/lib/voice/load-context';
 import { parseLocally } from '@/lib/voice/local-parser';
-import { rateLimitMessage, takeVoiceToken } from '@/lib/voice/rate-limit';
+import { gateVoiceRoute } from '@/lib/voice/route-gate';
 import { CtxSetSchema, DraftSchema, UnitSchema } from '@/lib/voice/schema';
 import type { VoiceDraft } from '@/lib/voice/types';
 import { writeVoiceLogs, type VoiceLogInsert } from '@/lib/voice/voice-log';
@@ -40,33 +37,10 @@ const Body = z.object({
  * can mark it logged when the client confirms.
  */
 export async function POST(req: Request) {
-  if (!voiceLoggingEnabled()) {
-    return NextResponse.json({ error: 'Not found' }, { status: 404 });
-  }
-
-  const cookieStore = await cookies();
-  const token = cookieStore.get(SESSION_COOKIE)?.value;
-  if (!token) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-
-  const parsed = Body.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) {
-    logger.warn('voice.invalid_payload', { issues: parsed.error.flatten() });
-    return NextResponse.json({ error: 'Invalid request' }, { status: 400 });
-  }
-  const body = parsed.data;
-
-  // Ownership: the session must own this (open) workout, or be the coach
-  // driving a PT client's session. Same guard as skip/pain.
-  const ctx = await loadOpenClientWorkout(body.workoutId);
-  if (!ctx) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-
-  const rate = await takeVoiceToken(ctx.user.id);
-  if (!rate.ok) {
-    return NextResponse.json(
-      { error: rateLimitMessage(rate.reason) },
-      { status: 429, headers: { 'retry-after': String(rate.retryAfterSec) } },
-    );
-  }
+  // Flag, session, body, ownership, rate limit: the gate shared with voice/parse-workout.
+  const gate = await gateVoiceRoute(req, Body, { invalidEvent: 'voice.invalid_payload' });
+  if (!gate.ok) return gate.response;
+  const { body, ctx } = gate;
 
   const voiceCtx = await loadVoiceContext(ctx, {
     currentExerciseId: body.currentExerciseId,

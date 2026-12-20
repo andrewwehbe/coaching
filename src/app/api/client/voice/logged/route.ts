@@ -1,16 +1,14 @@
-import { NextResponse, after } from 'next/server';
+import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
-import type { z } from 'zod';
 
 import { SESSION_COOKIE } from '@/lib/auth';
 import { log as logger } from '@/lib/log';
 import { db } from '@/lib/supabase';
 import { loadClientWorkout } from '@/lib/workout-guard';
 import { voiceLoggingEnabled } from '@/lib/voice/config';
-import { parseLoggedBody, type FinalSchema } from '@/lib/voice/schema';
+import { parseLoggedBody } from '@/lib/voice/schema';
 import { markVoiceLogged, writeVoiceLogs } from '@/lib/voice/voice-log';
-import { voiceSummaryBody } from '@/lib/voice/summary';
-import { sendPushToCoach } from '@/lib/push';
+import { queueSummaryPush } from '@/lib/voice/summary-push';
 
 /**
  * Voice logging, after "Log N sets": stamps the sheet's voice_logs rows as
@@ -87,28 +85,4 @@ export async function POST(req: Request) {
   }
 
   return NextResponse.json({ ok: true });
-}
-
-/** After the response: one coach push summing up the voice log. */
-function queueSummaryPush(clientName: string, dayId: string, final: z.infer<typeof FinalSchema>) {
-  const ids = [
-    ...new Set([...final.sets, ...final.skips, ...final.pains].map((x) => x.exerciseId)),
-  ];
-  if (ids.length === 0) return;
-  after(async () => {
-    try {
-      const names = new Map<string, string>();
-      const { data } = await db().from('exercises').select('id, name').eq('day_id', dayId).in('id', ids);
-      for (const r of data ?? []) names.set(r.id as string, (r.name as string | undefined) ?? 'an exercise');
-      const text = voiceSummaryBody({
-        clientName,
-        final,
-        exerciseName: (id) => names.get(id) ?? 'an exercise',
-      });
-      if (!text) return;
-      await sendPushToCoach({ title: 'Voice log', body: text, url: '/coach' });
-    } catch (err) {
-      logger.error('voice.summary_push_failed', err, {});
-    }
-  });
 }

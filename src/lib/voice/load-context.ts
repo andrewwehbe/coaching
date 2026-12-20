@@ -32,7 +32,8 @@ const toCtx = (s: SetRow): CtxSet => ({
 export async function loadVoiceContext(
   ctx: WorkoutContext,
   opts: {
-    currentExerciseId: string;
+    /** Omitted (whole-workout parse): the first exercise stands in. */
+    currentExerciseId?: string;
     currentSetNumber: number;
     defaultUnit: Unit;
     clientLogged?: Record<string, CtxSet[]>;
@@ -62,7 +63,7 @@ export async function loadVoiceContext(
       .maybeSingle(),
   ]);
   if (!exercises || exercises.length === 0) return null;
-  if (!exercises.some((e) => e.id === opts.currentExerciseId)) return null;
+  if (opts.currentExerciseId && !exercises.some((e) => e.id === opts.currentExerciseId)) return null;
 
   const loggedByEx = new Map<string, CtxSet[]>();
   for (const l of logs ?? []) {
@@ -119,7 +120,7 @@ export async function loadVoiceContext(
 
   return {
     exercises: out,
-    currentExerciseId: opts.currentExerciseId,
+    currentExerciseId: opts.currentExerciseId ?? (exercises[0].id as string),
     currentSetNumber: opts.currentSetNumber,
   };
 }
