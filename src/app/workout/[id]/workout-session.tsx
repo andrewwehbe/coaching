@@ -31,6 +31,7 @@ import { PrOverlay } from './pr-overlay';
 import type { VoiceRecord } from './voice/voice-logger';
 import { BigMinutes, BigNumbers, fillVars, lastShort, SetTools, Spacer, SupersetLine, type VideoCtl } from './logger-parts';
 import { WorkoutOverview } from './overview';
+import { screenOverflows, useFitLevel, useLockPageScroll } from './use-fit';
 import type { WorkoutParse } from '@/lib/voice/workout-parse';
 import {
   CoachNoteCard,
@@ -795,6 +796,11 @@ export function WorkoutSession({
     devPendingRef.current = undefined;
   }, []);
 
+  // The overview and the logger are each exactly one screen: the page never
+  // scrolls or bounces, and the logger steps its sizes down to fit.
+  useLockPageScroll(!(doneNow || allDone) && !!current);
+  const loggerRef = useFitLevel<HTMLElement>(3, screenOverflows);
+
   if (doneNow || allDone) {
     return (
       <DoneScreen
@@ -958,7 +964,8 @@ export function WorkoutSession({
   };
 
   return (
-    <main className="logger-ui mx-auto flex w-full max-w-md flex-1 flex-col px-6 pt-2 pb-4">
+    // One screen tall (globals.css .ws-screen); data-fit tightens it to fit.
+    <main ref={loggerRef} className="logger-ui ws-screen mx-auto flex w-full max-w-md flex-col px-6 pt-2 pb-4">
       <SessionChrome
         dayLabel={dayLabel}
         completedCount={completedCount}
@@ -976,8 +983,8 @@ export function WorkoutSession({
       <header className="mt-4 short:mt-2.5">
         {/* The name gets the full width (long names wrap); prev/next sit at
             the end of the "Last" line below it. */}
-        <h1 className="serif text-[32px] leading-[1.08] short:text-[28px]">{current.name}</h1>
-        <div className="mt-0.5 flex min-h-11 items-center gap-2">
+        <h1 className="lg-name serif text-[32px] leading-[1.08] short:text-[28px]">{current.name}</h1>
+        <div className="lg-last mt-0.5 flex min-h-11 items-center gap-2">
           <p className="min-w-0 flex-1 text-sm text-muted">
             {last && (
               <>
@@ -1105,7 +1112,7 @@ export function WorkoutSession({
                       onClick={() => (isEditingThis ? clearDraft(current.id) : loadSetForEdit(s))}
                       // 44px tall; 40px on short phones, where the before: layer
                       // keeps the hit area at 44px.
-                      className={`relative flex min-h-11 w-full items-center gap-3 rounded-[14px] px-2 text-left transition-colors short:min-h-10 before:absolute before:inset-x-0 before:-inset-y-0.5 ${
+                      className={`lg-row relative flex min-h-11 w-full items-center gap-3 rounded-[14px] px-2 text-left transition-colors short:min-h-10 before:absolute before:inset-x-0 before:-inset-y-0.5 ${
                         isEditingThis ? 'bg-primary/10' : 'hover:bg-white/[0.03]'
                       }`}
                     >

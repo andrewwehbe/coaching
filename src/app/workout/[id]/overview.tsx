@@ -30,6 +30,7 @@ import { canAskForMic, useVoiceCapture } from './voice/use-voice-capture';
 import { Waveform } from './voice/waveform';
 import { workoutParseToDraft, type WorkoutParse, type WorkoutUnmatched } from '@/lib/voice/workout-parse';
 import type { ExerciseState } from './workout-session';
+import { overviewOverflows, useFitLevel } from './use-fit';
 
 const MIC_BLOCKED = 'The mic is blocked. Allow the microphone for this site, or type it instead.';
 const PARSE_TIMEOUT_MS = 30_000;
@@ -91,6 +92,8 @@ export function WorkoutOverview({
   const [confirmed, setConfirmed] = useState<Map<string, string>>(() => new Map());
   const turnsRef = useRef<{ ids: string[]; offline: OfflineTurn[] }>({ ids: [], offline: [] });
   const reqRef = useRef(0);
+  // Steps type and spacing down until every card's content fits its card.
+  const screenRef = useFitLevel<HTMLElement>(3, overviewOverflows);
 
   const ctxFor = useCallback(
     (currentId: string) => {
@@ -328,8 +331,8 @@ export function WorkoutOverview({
         : 'Save';
 
   return (
-    // One screen tall (globals.css .ov-screen), never scrolling.
-    <main className="logger-ui ov-screen mx-auto flex w-full max-w-md flex-col overflow-hidden px-4 pt-2">
+    // One screen tall (globals.css .ws-screen), never scrolling.
+    <main ref={screenRef} className="logger-ui ws-screen ov-screen mx-auto flex w-full max-w-md flex-col overflow-hidden px-4 pt-2">
       <SessionChrome
         dayLabel={dayLabel}
         completedCount={completedCount}
@@ -341,7 +344,7 @@ export function WorkoutOverview({
         endLabel="End workout"
       />
 
-      <p className="mt-2 flex items-baseline justify-between px-0.5 text-xs text-muted short:mt-1.5">
+      <p className="ov-count mt-2 flex items-baseline justify-between px-0.5 text-xs text-muted short:mt-1.5">
         <span>
           <span className="num font-medium text-text">{completedCount}</span> of {n} done
         </span>
@@ -350,7 +353,7 @@ export function WorkoutOverview({
 
       {/* The grid fills the room between the header and the mic (capped
           per card); any height left over sits under it, above the mic. */}
-      <div className="mt-2 flex min-h-0 flex-1 flex-col">
+      <div className="ov-gridwrap mt-2 flex min-h-0 flex-1 flex-col">
       <ol
         className="ov-grid min-h-0 flex-1"
         data-cols={cols}
@@ -380,7 +383,7 @@ export function WorkoutOverview({
       </div>
 
       {/* Bottom: the mic, or what voice proposed and the way to save it. */}
-      <div className="shrink-0 pt-2.5 pb-3">
+      <div className="ov-bottom shrink-0 pt-2.5 pb-3">
         {phase === 'pending' && pending && (
           <div className="mb-2 space-y-1.5">
             {editing && editingEx && (
@@ -483,7 +486,7 @@ export function WorkoutOverview({
             ) : message ? (
               <p className="flex min-h-7 items-center px-1 text-center text-xs text-warn">{message}</p>
             ) : null}
-            <div className="short:-my-1 short:scale-[0.875]">
+            <div className="ov-mic short:-my-1 short:scale-[0.875]">
               <MicButton
                 size={64}
                 live={listening}
@@ -493,7 +496,7 @@ export function WorkoutOverview({
                 label={listening ? 'Stop listening' : 'Log by voice. Hold to talk, or tap to start and tap again to stop'}
               />
             </div>
-            <span className="lab">
+            <span className="lab ov-mic-hint">
               {listening
                 ? 'Release, or tap the mic when done'
                 : capture.supported === false

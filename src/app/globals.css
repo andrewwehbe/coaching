@@ -555,11 +555,56 @@ input[type="number"] {
      7+:            two columns, cards up to 104px; below 60px tall (15 on an
                     iPhone SE) the type steps down, never under 13px names.
    --------------------------------------------------------------------- */
-/* One screen tall, less the notch and home bar the body keeps clear
-   (--safe-*: the local phone preview stands in for env() inside a frame). */
-.ov-screen {
+/* Overview and logger: one screen tall, less the notch and home bar the
+   body keeps clear (--safe-*: the local phone preview stands in for env()
+   inside a frame). dvh follows Safari's toolbars as they show and hide. */
+.ws-screen {
   height: calc(100dvh - var(--safe-top, env(safe-area-inset-top)) - var(--safe-bottom, env(safe-area-inset-bottom)));
+  flex: none;
 }
+/* The logger fits by data-fit steps; if a screen still can't (many notes
+   on a tiny phone), it scrolls inside itself, never the page. */
+.ws-screen:not(.ov-screen) { overflow-y: auto; overscroll-behavior: contain; }
+/* While a workout screen is up the page never moves: no scroll, no bounce. */
+html.ws-lock,
+html.ws-lock body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+html.ws-lock body { height: 100dvh; min-height: 0; }
+
+/* Logger fit steps (use-fit.ts): tighter spacing and smaller type, one
+   notch at a time, until the screen holds everything. */
+.ws-screen[data-fit="1"] .set-fill,
+.ws-screen[data-fit="2"] .set-fill,
+.ws-screen[data-fit="3"] .set-fill { --num-base: 64px; }
+.ws-screen:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) header.mt-4 { margin-top: 6px; }
+.ws-screen[data-fit="1"] .lg-name { font-size: 26px; }
+.ws-screen[data-fit="1"] .set-sp { min-height: 8px; }
+.ws-screen:is([data-fit="2"], [data-fit="3"]) .set-sp { min-height: 4px; }
+.ws-screen:is([data-fit="2"], [data-fit="3"]) .lg-last { min-height: 36px; }
+.ws-screen:is([data-fit="2"], [data-fit="3"]) .lg-row { min-height: 36px; }
+.ws-screen:is([data-fit="2"], [data-fit="3"]) .set-log { min-height: 48px; flex-basis: 48px; }
+.ws-screen:is([data-fit="2"], [data-fit="3"]) [data-pill-row] > * { min-height: 40px; }
+.ws-screen:is([data-fit="2"], [data-fit="3"]) [data-pill-row] > [data-act="quiet"]::before { inset: -2px 0 !important; }
+.ws-screen[data-fit="2"] .lg-name { font-size: 24px; }
+.ws-screen[data-fit="2"] .set-fill { --num-base: 56px; }
+.ws-screen[data-fit="3"] .lg-name { font-size: 22px; }
+.ws-screen[data-fit="3"] .set-fill { --num-base: 48px; }
+.ws-screen[data-fit="3"] .coach-quote { font-size: 13px; }
+
+/* Overview fit steps: the bottom gives room first (smaller mic, tighter
+   rows), then the cards. Every name stays at 12px or more. */
+.ov-screen:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .ov-count { margin-top: 2px; }
+.ov-screen:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .ov-gridwrap { margin-top: 6px; }
+.ov-screen:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .ov-bottom { padding-top: 6px; padding-bottom: 8px; }
+.ov-screen:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .ov-mic { transform: scale(0.8125); margin: -6px 0; }
+.ov-screen:is([data-fit="2"], [data-fit="3"]) .ov-grid { gap: 4px; }
+.ov-screen:is([data-fit="2"], [data-fit="3"]) .ov-body { gap: 2px; }
+.ov-screen:is([data-fit="2"], [data-fit="3"]) .ov-mic { transform: scale(0.75); margin: -8px 0; }
+.ov-screen[data-fit="3"] .ov-name { font-size: 12.5px; }
+.ov-screen[data-fit="3"] .ov-chip { height: 20px; }
+.ov-screen[data-fit="3"] .ov-bottom > div > .flex.h-7 { height: 22px; }
 .ov-grid {
   display: grid;
   gap: 6px;
