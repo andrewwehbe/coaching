@@ -472,10 +472,10 @@ export function WorkoutSession({
   // HELD for UNDO_WINDOW_MS, so "Undo" is a true undo (there is no
   // delete-set endpoint) and closing the app inside the window loses
   // nothing: the next open sends them. Leaving the page sends at once.
-  // The whole-workout mic on the overview: off until the whole-workout
-  // parse route ships (NEXT_PUBLIC_WORKOUT_VOICE=on turns it on early).
-  const voiceOn =
-    !bestMode && (!!devVoice || (voiceLoggingEnabled() && process.env.NEXT_PUBLIC_WORKOUT_VOICE === 'on'));
+  // The whole-workout mic on the overview follows the same
+  // NEXT_PUBLIC_VOICE_LOGGING flag as the parse route (on for Preview,
+  // off in production).
+  const voiceOn = !bestMode && (!!devVoice || voiceLoggingEnabled());
   const [undoLabel, setUndoLabel] = useState<string | null>(null);
   const pendingVoiceRef = useRef<{ send: () => void; revert: () => void } | null>(null);
   const inflightVoiceRef = useRef<Promise<void> | null>(null);
