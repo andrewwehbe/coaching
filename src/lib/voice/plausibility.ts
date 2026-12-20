@@ -83,6 +83,24 @@ export function checkPlausibility(row: DraftSet, ex: HistoryExercise): Plausibil
   return null;
 }
 
+/**
+ * The same check in plain words for a first-time user, saying what was heard
+ * and what it is compared with: "You said 5.25 kg. Earlier today: 50 kg."
+ * Null when the row looks fine.
+ */
+export function explainPlausibility(row: DraftSet, ex: HistoryExercise): string | null {
+  const flag = checkPlausibility(row, ex);
+  if (!flag) return null;
+  if (flag.kind === 'unit') {
+    return row.unit ? `You said ${row.unit}. You usually log ${ex.unit}.` : 'Kg or lb? Tap the unit to pick.';
+  }
+  if (flag.kind === 'reps') return `${row.reps} reps is a lot for one set.`;
+  const ref = row.weight != null ? reference(row, ex) : null;
+  if (!ref || row.weight == null) return flag.reason;
+  const when = ref.label === 'last time' ? 'Last time' : 'Earlier today';
+  return `You said ${fmt(row.weight)} ${row.unit}. ${when}: ${fmt(ref.set.weight)} ${row.unit}.`;
+}
+
 /** Row key used by the review sheet. */
 export const rowKey = (s: { exerciseId: string; setNumber: number }) => `${s.exerciseId}:${s.setNumber}`;
 

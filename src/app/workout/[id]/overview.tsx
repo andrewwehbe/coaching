@@ -13,14 +13,15 @@
  * through the logger's usual voice path (held writes, Undo).
  */
 
-import { useCallback, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 
-import { toast } from '@/components/ui';
+import { Sheet, toast } from '@/components/ui';
+import { hintSeen, markHintSeen, nextHint, type HintId } from '@/lib/hints';
 import { MAX_TRANSCRIPT_CHARS } from '@/lib/voice/config';
 import { parseLocally } from '@/lib/voice/local-parser';
 import { parseWorkoutLocally } from '@/lib/voice/workout-local-parser';
 import { countLoggable, draftToSetBodies } from '@/lib/voice/payload';
-import { flagDraft, rowKey, rowSignature } from '@/lib/voice/plausibility';
+import { explainPlausibility, flagDraft, rowKey, rowSignature } from '@/lib/voice/plausibility';
 import type { DraftSet, Unit, VoiceDraft } from '@/lib/voice/types';
 import { nextSetNumber } from '@/lib/workout-flow';
 import { fmtNum, lastShort } from './logger-parts';
@@ -258,6 +259,35 @@ export function WorkoutOverview({
     }
     return out;
   }, [draft, historyCtx, confirmed]);
+  // The same flags in plain words ("You said 5.25 kg. Earlier today: 50 kg.").
+  const plain = useMemo(() => {
+    const out = new Map<string, string>();
+    if (!draft) return out;
+    const byId = new Map(historyCtx.exercises.map((e) => [e.id, e]));
+    for (const s of draft.sets) {
+      if (!flags.has(rowKey(s))) continue;
+      const ex = byId.get(s.exerciseId);
+      out.set(rowKey(s), (ex && explainPlausibility(s, ex)) ?? flags.get(rowKey(s)) ?? '');
+    }
+    return out;
+  }, [draft, flags, historyCtx]);
+  // Proposed sets missing a number (also yellow, and not saved until filled in).
+  const missing = useMemo(
+    () =>
+      (draft?.sets ?? []).filter((s) => {
+        const cardio = exercises.find((e) => e.id === s.exerciseId)?.isCardio;
+        return cardio ? s.minutes == null : s.weight == null || s.reps == null;
+      }),
+    [draft, exercises],
+  );
+  const yellow = flags.size + missing.length;
+  const [explainOpen, setExplainOpen] = useState(false);
+  // The first time a set ever turns yellow, say what yellow means.
+  useEffect(() => {
+    if (phase !== 'pending' || yellow === 0 || hintSeen('amber')) return;
+    markHintSeen('amber');
+    setExplainOpen(true);
+  }, [phase, yellow]);
   const loggable = draft ? countLoggable(draft, kinds) : 0;
   const unconfirmed = draft ? draftToSetBodies(draft, kinds).bodies.filter((b) => flags.has(rowKey(b))).length : 0;
   const extras = draft ? draft.skips.length + draft.pains.length : 0;
@@ -307,6 +337,19 @@ export function WorkoutOverview({
     onCommit(draft, { ids: [...turnsRef.current.ids], offline: [...turnsRef.current.offline] });
     reset();
   }
+
+  // First-time hints on the idle overview, one at a time: the dots, then the mic.
+  const [hint, setHint] = useState<HintId | null>(null);
+  const hintOrder = useMemo<HintId[]>(() => (voiceOn ? ['ov-lights', 'ov-mic'] : ['ov-lights']), [voiceOn]);
+  useEffect(() => {
+    setHint(nextHint(hintOrder, (id) => hintSeen(id)));
+  }, [hintOrder]);
+  const dismissHint = () => {
+    if (!hint) return;
+    markHintSeen(hint);
+    setHint(nextHint(hintOrder, (id) => id === hint || hintSeen(id)));
+  };
+  const showHint = phase === 'idle' && !message && hint != null;
 
   const editing = editKey && draft ? draft.sets.find((s) => rowKey(s) === editKey) ?? null : null;
   const editingEx = editing ? exercises.find((e) => e.id === editing.exerciseId) ?? null : null;
@@ -383,7 +426,22 @@ export function WorkoutOverview({
       </div>
 
       {/* Bottom: the mic, or what voice proposed and the way to save it. */}
-      <div className="ov-bottom shrink-0 pt-2.5 pb-3">
+      <div className="ov-bottom relative shrink-0 pt-2.5 pb-3">
+        {showHint && (
+          <CoachMark onDismiss={dismissHint}>
+            {hint === 'ov-lights' ? (
+              <>
+                <span className="mr-1 inline-flex -translate-y-px gap-1 align-middle" aria-hidden="true">
+                  <span className="ov-light" data-kind="logged" />
+                  <span className="ov-light" data-kind="todo" />
+                </span>
+                Each dot is a set. Green = done, grey = to do.
+              </>
+            ) : (
+              <>Tap the mic and say what you did, like &ldquo;leg press 190 for 10, 10, 9&rdquo;.</>
+            )}
+          </CoachMark>
+        )}
         {phase === 'pending' && pending && (
           <div className="mb-2 space-y-1.5">
             {editing && editingEx && (
@@ -391,12 +449,20 @@ export function WorkoutOverview({
                 row={editing}
                 name={editingEx.name}
                 isCardio={editingEx.isCardio}
-                flag={flags.get(rowKey(editing)) ?? null}
+                flag={flags.has(rowKey(editing)) ? plain.get(rowKey(editing)) ?? flags.get(rowKey(editing)) ?? null : null}
                 onPatch={(p) => patchSet(rowKey(editing), p)}
                 onConfirm={() => setConfirmed((m) => new Map(m).set(rowKey(editing), rowSignature(editing)))}
                 onRemove={() => removeSet(rowKey(editing))}
                 onDone={() => setEditKey(null)}
               />
+            )}
+            {!editing && yellow > 0 && (
+              <InfoBar mark="!" tone="warn">
+                <span className="min-w-0 flex-1 leading-snug text-text">{yellowLine(flags.size, missing.length)}</span>
+                <button type="button" data-act="quiet-sm" onClick={() => setExplainOpen(true)}>
+                  Why?
+                </button>
+              </InfoBar>
             )}
             {!editing &&
               pending.unmatched.map((u, i) => (
@@ -506,6 +572,26 @@ export function WorkoutOverview({
           </div>
         ) : null}
       </div>
+
+      {explainOpen && draft && (
+        <YellowExplainer
+          rows={[
+            ...draft.sets
+              .filter((s) => flags.has(rowKey(s)))
+              .map((s) => ({
+                key: rowKey(s),
+                label: `${exercises.find((e) => e.id === s.exerciseId)?.name ?? 'Set'} · set ${s.setNumber}`,
+                text: plain.get(rowKey(s)) ?? '',
+              })),
+            ...missing.map((s) => ({
+              key: `m-${rowKey(s)}`,
+              label: `${exercises.find((e) => e.id === s.exerciseId)?.name ?? 'Set'} · set ${s.setNumber}`,
+              text: 'A number is missing. Tap the set to type it.',
+            })),
+          ]}
+          onClose={() => setExplainOpen(false)}
+        />
+      )}
 
       {pickFor != null && pending?.unmatched[pickFor] && (
         <ExercisePicker
@@ -636,7 +722,9 @@ function OverviewCard({
                     data-flag={flags.has(key) ? '' : undefined}
                     data-missing={s.weight == null || s.reps == null ? '' : undefined}
                     aria-pressed={editKey === key}
-                    aria-label={`Set ${s.setNumber}: ${fmtNum(s.weight)} ${s.unit} × ${fmtNum(s.reps)}. Tap to fix.`}
+                    aria-label={`Set ${s.setNumber}: ${fmtNum(s.weight)} ${s.unit} × ${fmtNum(s.reps)}.${
+                      flags.has(key) ? ' Far from before, double-check.' : s.weight == null || s.reps == null ? ' A number is missing.' : ''
+                    } Tap to fix.`}
                     onClick={() => onEditSet(key)}
                   >
                     {ex.isCardio ? `${fmtNum(s.minutes)} min` : `${fmtNum(s.weight)}×${fmtNum(s.reps)}`}
@@ -754,7 +842,11 @@ function PendingEditor({
           </button>
         )}
       </div>
-      {flag && <p className="text-xs font-semibold text-warn">{flag}</p>}
+      {flag ? (
+        <p className="text-xs font-semibold text-warn">{flag}</p>
+      ) : (isCardio ? row.minutes == null : row.weight == null || row.reps == null) ? (
+        <p className="text-xs font-semibold text-warn">A number is missing. Tap the ? to type it.</p>
+      ) : null}
     </div>
   );
 }
@@ -805,5 +897,60 @@ function ExercisePicker({
         </div>
       </section>
     </>
+  );
+}
+
+/** The line above Save when sets are yellow: what yellow means and what to do. */
+function yellowLine(far: number, missing: number): string {
+  const sets = (n: number) => `${n} set${n === 1 ? '' : 's'}`;
+  if (far > 0 && missing > 0) return `${sets(far + missing)} need a look. Tap the yellow ones.`;
+  if (far > 0) return `${sets(far)} ${far === 1 ? 'is' : 'are'} far from last time. Tap the yellow set${far === 1 ? '' : 's'}.`;
+  return `${sets(missing)} ${missing === 1 ? 'is' : 'are'} missing a number. Tap to fill in.`;
+}
+
+/** A one-time hint floating just above the mic (it takes no room, so nothing reflows). */
+function CoachMark({ children, onDismiss }: { children: React.ReactNode; onDismiss: () => void }) {
+  return (
+    <div className="absolute inset-x-0 bottom-full z-10 mb-1.5" role="note">
+      <div className="sheet-rise flex items-center gap-3 rounded-[14px] border border-primary/30 bg-surface py-1.5 pr-1.5 pl-3.5 text-sm leading-snug text-text shadow-[0_12px_40px_-8px_rgba(0,0,0,0.85)]">
+        <p className="min-w-0 flex-1">{children}</p>
+        <button type="button" onClick={onDismiss} className="btn-glass h-11 shrink-0 rounded-[12px]! px-4 text-sm text-primary-hi">
+          Got it
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** "What does yellow mean?": every yellow set in plain words, and what to do about it. */
+function YellowExplainer({
+  rows,
+  onClose,
+}: {
+  rows: Array<{ key: string; label: string; text: string }>;
+  onClose: () => void;
+}) {
+  return (
+    <Sheet
+      title="Yellow means: double-check this"
+      titleClassName="serif text-[22px] leading-tight"
+      subtitle="A number is far from what you did before, or missing. Often I just misheard, like 19 instead of 190."
+      onClose={onClose}
+    >
+      <ul className="space-y-2">
+        {rows.map((r) => (
+          <li key={r.key} className="rounded-[12px] border border-warn/30 bg-warn/[0.06] px-3 py-2 text-sm">
+            <p className="text-xs text-muted">{r.label}</p>
+            <p className="mt-0.5 font-medium text-warn">{r.text}</p>
+          </li>
+        ))}
+      </ul>
+      <p className="text-sm text-muted">
+        Tap a yellow set to fix the number. If it&apos;s correct, tap &ldquo;It&apos;s right&rdquo;. Then save.
+      </p>
+      <button type="button" autoFocus onClick={onClose} className="btn-glow h-12 w-full">
+        Got it
+      </button>
+    </Sheet>
   );
 }
