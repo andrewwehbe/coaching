@@ -117,3 +117,61 @@ export async function loggedTranscriptsByExercise(workoutId: string): Promise<Ma
   }
   return out;
 }
+
+/**
+ * Replay check for a whole-workout log: how many of these turns exist for
+ * this client + workout, and how many are already stamped logged. Never
+ * throws (a failed read reports nothing found, and the batch goes ahead:
+ * its writes are idempotent).
+ */
+export async function voiceLogsState(opts: {
+  ids: string[];
+  clientId: string;
+  workoutId: string;
+}): Promise<{ found: number; logged: number }> {
+  if (opts.ids.length === 0) return { found: 0, logged: 0 };
+  try {
+    const { data, error } = await db()
+      .from('voice_logs')
+      .select('id, logged_at')
+      .in('id', opts.ids)
+      .eq('client_id', opts.clientId)
+      .eq('workout_id', opts.workoutId);
+    if (error) throw error;
+    const rows = (data ?? []) as Array<{ id: string; logged_at: string | null }>;
+    return { found: rows.length, logged: rows.filter((r) => r.logged_at != null).length };
+  } catch (err) {
+    log.error('voice.log_state_failed', err, { workoutId: opts.workoutId, count: opts.ids.length });
+    return { found: 0, logged: 0 };
+  }
+}
+
+/**
+ * Stamps not-yet-logged turns as logged, atomically (only rows with
+ * logged_at null), and returns how many this call stamped: two identical
+ * requests racing cannot both claim the same turn. Never throws (0 on
+ * failure).
+ */
+export async function claimVoiceLogs(opts: {
+  ids: string[];
+  clientId: string;
+  workoutId: string;
+  final: unknown;
+}): Promise<number> {
+  if (opts.ids.length === 0) return 0;
+  try {
+    const { data, error } = await db()
+      .from('voice_logs')
+      .update({ logged_at: new Date().toISOString(), final: opts.final })
+      .in('id', opts.ids)
+      .eq('client_id', opts.clientId)
+      .eq('workout_id', opts.workoutId)
+      .is('logged_at', null)
+      .select('id');
+    if (error) throw error;
+    return (data ?? []).length;
+  } catch (err) {
+    log.error('voice.log_claim_failed', err, { workoutId: opts.workoutId, count: opts.ids.length });
+    return 0;
+  }
+}
