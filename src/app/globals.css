@@ -756,3 +756,41 @@ html.ws-lock body { height: 100dvh; min-height: 0; }
   .ov-check { width: 16px; height: 16px; }
 }
 
+
+/* ---- Phone landscape guard (src/components/orientation-guard.tsx) ----
+   The app is a fixed portrait phone layout and iOS Safari cannot lock
+   orientation, so a phone turned sideways gets this cover. Pure CSS so it
+   is right on first paint; desktops (fine pointer) and tablets (taller
+   than 500px) never see it. Keep the query in sync with
+   PHONE_LANDSCAPE_QUERY. */
+.orientation-guard {
+  display: none;
+}
+@media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
+  .orientation-guard {
+    position: fixed;
+    inset: 0;
+    z-index: 2147483000;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right)
+      env(safe-area-inset-bottom) env(safe-area-inset-left);
+    background: var(--bg);
+    color: var(--text);
+    text-align: center;
+    touch-action: none;
+    overscroll-behavior: contain;
+  }
+  .orientation-guard-icon {
+    color: var(--accent);
+  }
+  .orientation-guard-title {
+    margin: 0;
+    font-size: 24px;
+    line-height: 1.2;
+    letter-spacing: -0.01em;
+  }
+}

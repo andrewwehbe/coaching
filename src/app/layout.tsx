@@ -4,6 +4,7 @@ import './globals.css';
 import { SwRegister } from '@/components/sw-register';
 import { IosInstallHint } from '@/components/ios-install-hint';
 import { Toaster } from '@/components/ui';
+import { OrientationGuard } from '@/components/orientation-guard';
 
 const geistSans = Geist({
   variable: '--font-geist-sans',
@@ -56,6 +57,7 @@ export default function RootLayout({
         <SwRegister />
         <IosInstallHint />
         <Toaster />
+        <OrientationGuard />
       </body>
     </html>
   );
