@@ -592,9 +592,15 @@ function OverviewCard({
         onClick={onOpen}
         disabled={lit || dim}
         className="ov-hit"
-        aria-label={`${ex.name}: ${logged.length} of ${planned} sets logged${status ? `, ${status.toLowerCase()}` : done ? ', done' : ''}. Open to log.`}
+        aria-label={`${ex.name}${superset ? ', superset' : ''}: ${logged.length} of ${planned} sets logged${status ? `, ${status.toLowerCase()}` : done ? ', done' : ''}. Open to log.`}
       />
       <div className="ov-body">
+        {/* Tall cards: the tag names what the blue stripe means, on its own row. */}
+        {superset && (
+          <span className="ov-ss ov-ss-top" aria-hidden="true">
+            Superset
+          </span>
+        )}
         <div className="ov-head">
           <p className="ov-name serif">{ex.name}</p>
           {done && !skipped && !pain ? (
@@ -643,6 +649,14 @@ function OverviewCard({
           ) : (
             <span className="ov-text num">
               {loggedText || (last ? <span className="ov-hint">Last {last}</span> : <span className="ov-hint">{rxShort(ex)}</span>)}
+            </span>
+          )}
+          {/* Short cards: the tag sits on this line ("SS" on narrow cards), and
+              steps aside while voice chips need the room. */}
+          {superset && !lit && (
+            <span className="ov-ss ov-ss-inline" aria-hidden="true">
+              <span className="ov-ss-long">Superset</span>
+              <span className="ov-ss-short">SS</span>
             </span>
           )}
         </div>

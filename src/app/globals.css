@@ -733,6 +733,26 @@ html.ws-lock body { height: 100dvh; min-height: 0; }
 .ov-chip[data-flag],
 .ov-chip[data-missing] { border-color: rgba(251, 191, 36, 0.6); background: rgba(251, 191, 36, 0.1); color: var(--warn); }
 .ov-note { flex-shrink: 0; font-size: 12px; color: var(--muted); }
+/* "Superset" tag: same sky blue as the card's left stripe, so the stripe explains itself. */
+.ov-ss {
+  display: inline-flex;
+  height: 18px;
+  flex-shrink: 0;
+  align-items: center;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(125, 211, 252, 0.45);
+  background: rgba(125, 211, 252, 0.08);
+  color: rgb(125, 211, 252);
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1;
+}
+.ov-ss-top { display: none; align-self: flex-start; }
+.ov-ss-inline { margin-left: auto; }
+.ov-ss-short { display: none; }
 @media (prefers-reduced-motion: reduce) { .ov-light[data-kind="pending"] { animation: none; } }
 
 /* Narrow cards (two columns). */
@@ -746,6 +766,17 @@ html.ws-lock body { height: 100dvh; min-height: 0; }
 /* Tall narrow cards: long names may take two lines. */
 @container (max-width: 260px) and (min-height: 74px) {
   .ov-name { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.12; }
+}
+/* Narrow short cards: the inline tag shortens to "SS" so the set text keeps its room. */
+@container (max-width: 260px) {
+  .ov-ss-inline { padding: 0 5px; }
+  .ov-ss-long { display: none; }
+  .ov-ss-short { display: inline; }
+}
+/* Tall cards have spare height: the tag gets its own row above the name. */
+@container (min-height: 80px) {
+  .ov-ss-top { display: inline-flex; }
+  .ov-ss-inline { display: none; }
 }
 /* Short cards (15 exercises on an iPhone SE). */
 @container (max-height: 58px) {
