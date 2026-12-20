@@ -126,7 +126,7 @@ function ExerciseRow({ exercise: e }: { exercise: ExerciseSummary }) {
         </div>
         {e.isPR && (
           <span className="shrink-0 inline-flex items-center text-[10px] uppercase tracking-[0.16em] font-semibold px-2 py-1 rounded-sm border border-primary/50 bg-primary/15 text-primary-hi">
-            PR
+            PR · best ever
           </span>
         )}
       </div>

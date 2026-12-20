@@ -1122,9 +1122,15 @@ export function WorkoutSession({
                         </svg>
                       </span>
                       <span className="lab w-12 shrink-0 text-text">{bestMode ? 'Best' : `Set ${s.setNumber}`}</span>
-                      <span className="num text-[15px] font-medium">{describeLogged(s, current.isCardio)}</span>
+                      <span className="num text-[15px] font-medium whitespace-nowrap">{describeLogged(s, current.isCardio)}</span>
                       <span className="ml-auto flex items-center gap-2">
-                        {delta && <span className="chip">{delta}</span>}
+                        {delta && (
+                          <span className="chip whitespace-nowrap">
+                            {delta.replace(' vs last', '')}
+                            {/* Narrow phones: the number alone, so the row stays one line. */}
+                            <span className="max-[399px]:hidden"> vs last</span>
+                          </span>
+                        )}
                         <span data-act="chip" className={isEditingThis ? 'text-primary-hi!' : ''}>
                           {isEditingThis ? 'Editing' : 'Edit'}
                         </span>
@@ -1234,8 +1240,8 @@ function deltaVsLast(
   if (!p || s.weight == null || p.weight == null || s.reps == null || p.reps == null) return null;
   if ((s.unit ?? 'kg') !== (p.unit ?? 'kg')) return null;
   const dw = s.weight - p.weight;
-  if (dw > 0) return `+${fmtW(dw)} ${s.unit ?? 'kg'}`;
+  if (dw > 0) return `+${fmtW(dw)} ${s.unit ?? 'kg'} vs last`;
   if (dw < 0) return null;
   const dr = s.reps - p.reps;
-  return dr > 0 ? `+${dr} rep${dr === 1 ? '' : 's'}` : null;
+  return dr > 0 ? `+${dr} rep${dr === 1 ? '' : 's'} vs last` : null;
 }

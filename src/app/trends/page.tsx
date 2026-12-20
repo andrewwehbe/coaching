@@ -108,7 +108,7 @@ function PrSection({
   return (
     <section className="mb-8">
       <div className="flex items-baseline justify-between mb-2">
-        <h2 className="text-xs uppercase tracking-[0.22em] text-faint">Recent PRs</h2>
+        <h2 className="text-xs uppercase tracking-[0.22em] text-faint">Personal bests (PRs)</h2>
         <p className="text-[10px] uppercase tracking-[0.18em] text-faint">last 30 days</p>
       </div>
       {prs.length === 0 ? (
@@ -198,6 +198,14 @@ function ConsistencySection({ buckets, target }: { buckets: WeekBucket[]; target
         </div>
         <p className="mt-3 text-xs text-faint text-center">
           {buckets.length} weeks · target {target}/week
+        </p>
+        <p className="mt-1 flex items-center justify-center gap-3 text-[11px] text-faint">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-sm bg-primary" aria-hidden="true" /> hit target
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-sm bg-warn/60" aria-hidden="true" /> under target
+          </span>
         </p>
       </div>
     </section>

@@ -10,7 +10,7 @@
 
 import { useId, useRef, useState, type CSSProperties } from 'react';
 
-import { TextareaField } from '@/components/ui';
+import { TextareaField, toast } from '@/components/ui';
 import { toggleWeightSign } from '@/lib/weight';
 import type { LoggedSet } from './shared';
 import type { Draft, ExerciseState } from './workout-session';
@@ -254,6 +254,8 @@ export function SetTools({
               const base =
                 draft.weight.trim() === '' && suggestion?.weight != null ? fmtNum(suggestion.weight) : draft.weight;
               onPatch({ weight: toggleWeightSign(base) });
+              // A bare symbol: say what it just did.
+              toast(negative ? 'Negative weight off' : 'Negative weight on: for assisted machines (less = harder)');
             }}
             className="text-[17px]!"
           >
@@ -297,10 +299,11 @@ export function SetTools({
             type="number"
             inputMode="numeric"
             min={0}
+            placeholder="Reps left in the tank, like 2"
             value={draft.rir}
             onChange={(e) => onPatch({ rir: e.target.value })}
             autoFocus
-            className="num h-11 w-full rounded-[12px] border border-white/[0.07] bg-white/[0.04] px-3 text-text focus:border-primary/60 focus:outline-none focus:ring-2 focus:ring-primary/20"
+            className="num h-11 w-full rounded-[12px] border border-white/[0.07] bg-white/[0.04] px-3 text-text placeholder:text-[13px] placeholder:text-faint focus:border-primary/60 focus:outline-none focus:ring-2 focus:ring-primary/20"
           />
         </div>
       )}

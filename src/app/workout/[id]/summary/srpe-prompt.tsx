@@ -19,7 +19,7 @@ const SCALE: Array<{ value: number; hint?: string }> = [
   { value: 6 },
   { value: 7, hint: 'hard' },
   { value: 8 },
-  { value: 9, hint: '~1 RIR' },
+  { value: 9, hint: '1 rep left' },
   { value: 10, hint: 'max' },
 ];
 
@@ -77,6 +77,7 @@ export function SrpePrompt({
           )}
         </p>
       </div>
+      <p className="-mt-1.5 mb-3 text-sm text-muted">How hard was today? 1 = easy, 10 = all out.</p>
       <div className="grid grid-cols-10 gap-1.5">
         {SCALE.map((s) => {
           const active = value === s.value;

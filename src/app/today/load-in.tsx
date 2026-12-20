@@ -221,13 +221,13 @@ export function LoadInView({
           {rightControls && <div className="loadin-controls">{rightControls}</div>}
         </div>
         <div className="loadin-week">
-          <p>{isDeloadWeek ? 'Deload week' : 'This week'}</p>
+          <p>{isDeloadWeek ? 'Deload week' : 'This week · tap a day to pick it'}</p>
         </div>
       </div>
 
       {isDeloadWeek && (
         <div className="loadin-warn" style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}>
-          <p>Deload · drop ~25% load, keep reps the same, stop ~3 reps shy of failure</p>
+          <p>Easier week to recover · about 25% less weight, same reps, stop with ~3 reps left</p>
         </div>
       )}
 
