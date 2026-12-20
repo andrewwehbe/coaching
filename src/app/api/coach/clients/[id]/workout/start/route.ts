@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { startOfWeek, formatISO } from 'date-fns';
 
+import { weekStartIsoIn } from '@/lib/client-time';
+import { getClientTimezone } from '@/lib/client-timezone';
 import { requireCoachApi } from '@/lib/coach-guard';
 import { db } from '@/lib/supabase';
 import { audit } from '@/lib/audit';
@@ -47,9 +48,7 @@ export async function POST(req: Request, props: { params: Params }) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
   }
 
-  const weekStartIso = formatISO(startOfWeek(new Date(), { weekStartsOn: 1 }), {
-    representation: 'date',
-  });
+  const weekStartIso = weekStartIsoIn(new Date(), await getClientTimezone(clientId));
 
   const [{ data: existing }, { data: deload }] = await Promise.all([
     supa

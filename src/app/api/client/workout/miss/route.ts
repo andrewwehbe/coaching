@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { startOfWeek, formatISO } from 'date-fns';
 
+import { weekStartIsoIn } from '@/lib/client-time';
+import { getClientTimezone } from '@/lib/client-timezone';
 import { readSession } from '@/lib/auth';
 import { db } from '@/lib/supabase';
 import { insertAlert } from '@/lib/notify';
@@ -34,8 +35,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
   }
 
-  const weekStart = startOfWeek(new Date(), { weekStartsOn: 1 });
-  const weekStartIso = formatISO(weekStart, { representation: 'date' });
+  const weekStartIso = weekStartIsoIn(new Date(), await getClientTimezone(user.id));
 
   // If they already have a workout for this day this week (in-progress or
   // skeleton), just flip is_missed and stamp completed_at. Don't create a

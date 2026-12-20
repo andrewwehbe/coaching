@@ -1,10 +1,12 @@
 import Link from 'next/link';
 import { Suspense } from 'react';
 import { notFound } from 'next/navigation';
-import { format, formatDistanceToNow, startOfWeek, formatISO } from 'date-fns';
+import { format, formatDistanceToNow } from 'date-fns';
 
 import { requireCoach } from '@/lib/coach-guard';
 import { db, signMediaUrls } from '@/lib/supabase';
+import { weekStartIsoIn } from '@/lib/client-time';
+import { getClientTimezone } from '@/lib/client-timezone';
 import { computeProgramContext } from '@/lib/program-week';
 import { Badge } from '@/components/ui';
 import { Chip, PageHeader } from '../../ui';
@@ -69,8 +71,8 @@ export default async function ClientDetailPage(props: {
   const tab = resolveTab(rawTab);
 
   const supa = db();
-  const weekStart = startOfWeek(new Date(), { weekStartsOn: 1 });
-  const weekStartIso = formatISO(weekStart, { representation: 'date' });
+  // This client's week, in their own time zone (server default when unset).
+  const weekStartIso = weekStartIsoIn(new Date(), await getClientTimezone(id));
 
   const { data: client } = await supa
     .from('clients')

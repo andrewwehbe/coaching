@@ -38,7 +38,7 @@ export default async function TodayPage({
   const supa = db();
   const { data: clientRow } = await supa
     .from('clients')
-    .select('body_weight_freq, photo_check_in_enabled, voice_intro_seen_at')
+    .select('body_weight_freq, photo_check_in_enabled, voice_intro_seen_at, timezone')
     .eq('id', user.id)
     .maybeSingle();
 
@@ -49,6 +49,7 @@ export default async function TodayPage({
       id: user.id,
       body_weight_freq: (clientRow?.body_weight_freq ?? 'none') as 'none' | 'daily' | '3x' | 'weekly',
       photo_check_in_enabled: clientRow?.photo_check_in_enabled ?? false,
+      timezone: (clientRow as { timezone?: string | null } | null)?.timezone ?? null,
     }),
   ]);
 

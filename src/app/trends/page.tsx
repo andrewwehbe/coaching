@@ -1,9 +1,11 @@
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
-import { format, formatDistanceToNow, startOfWeek, formatISO, subWeeks } from 'date-fns';
+import { format, formatDistanceToNow } from 'date-fns';
 
 import { readSession } from '@/lib/auth';
 import { db } from '@/lib/supabase';
+import { addDaysIso, weekStartIsoIn } from '@/lib/client-time';
+import { getClientTimezone } from '@/lib/client-timezone';
 import { linkForClient } from '@/lib/coach-link';
 import { HeaderMenu } from '@/components/header-menu';
 
@@ -24,8 +26,9 @@ export default async function TrendsPage() {
   const supa = db();
   const since = new Date();
   since.setDate(since.getDate() - PR_LOOKBACK_DAYS);
-  const weeksAgo = subWeeks(startOfWeek(new Date(), { weekStartsOn: 1 }), WEEKS_OF_HISTORY);
-  const weeksAgoIso = formatISO(weeksAgo, { representation: 'date' });
+  // Week labels in the client's own time zone, matching workouts.week_start.
+  const thisMondayIso = weekStartIsoIn(new Date(), await getClientTimezone(user.id));
+  const weeksAgoIso = addDaysIso(thisMondayIso, -7 * WEEKS_OF_HISTORY);
 
   const [
     { data: prs },
@@ -64,7 +67,7 @@ export default async function TrendsPage() {
   ]);
 
   const target = client?.weekly_day_target ?? 4;
-  const weekBuckets = bucketByWeek(workouts ?? [], WEEKS_OF_HISTORY);
+  const weekBuckets = bucketByWeek(workouts ?? [], WEEKS_OF_HISTORY, thisMondayIso);
 
   return (
     <main className="flex flex-1 flex-col px-5 py-6 max-w-md w-full mx-auto">
@@ -143,16 +146,14 @@ function PrSection({
 
 type WeekBucket = { weekStart: string; count: number };
 
-function bucketByWeek(workouts: WorkoutRow[], weeks: number): WeekBucket[] {
+function bucketByWeek(workouts: WorkoutRow[], weeks: number, thisMondayIso: string): WeekBucket[] {
   const counts = new Map<string, number>();
   for (const w of workouts) {
     counts.set(w.week_start, (counts.get(w.week_start) ?? 0) + 1);
   }
   const buckets: WeekBucket[] = [];
-  const today = startOfWeek(new Date(), { weekStartsOn: 1 });
   for (let i = weeks - 1; i >= 0; i--) {
-    const ws = subWeeks(today, i);
-    const iso = formatISO(ws, { representation: 'date' });
+    const iso = addDaysIso(thisMondayIso, -7 * i);
     buckets.push({ weekStart: iso, count: counts.get(iso) ?? 0 });
   }
   return buckets;

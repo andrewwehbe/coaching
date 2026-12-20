@@ -3,6 +3,8 @@ import { z } from 'zod';
 
 import { readSession } from '@/lib/auth';
 import { db } from '@/lib/supabase';
+import { todayIsoIn } from '@/lib/client-time';
+import { getClientTimezone } from '@/lib/client-timezone';
 import { insertAlert } from '@/lib/notify';
 import { quoteClientText } from '@/lib/client-text';
 
@@ -22,12 +24,9 @@ const Body = z.object({
   photos: z.array(PhotoSchema).max(8).optional(),
 });
 
-function todayLocal(): string {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+async function todayLocal(clientId: string): Promise<string> {
+  // The client's own calendar day (server default when no zone is set).
+  return todayIsoIn(new Date(), await getClientTimezone(clientId));
 }
 
 export async function POST(req: Request) {
@@ -44,7 +43,7 @@ export async function POST(req: Request) {
     );
   }
   const { bodyWeight, bodyWeightUnit, notes, photos } = parsed.data;
-  const date = parsed.data.date ?? todayLocal();
+  const date = parsed.data.date ?? (await todayLocal(user.id));
 
   if (bodyWeight != null && !bodyWeightUnit) {
     return NextResponse.json(

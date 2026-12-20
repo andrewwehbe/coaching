@@ -1,7 +1,6 @@
 import 'server-only';
 
-import { startOfWeek, formatISO } from 'date-fns';
-
+import { todayIsoIn, weekStartIsoIn } from './client-time';
 import { db } from './supabase';
 
 export type CheckInStatus =
@@ -24,6 +23,8 @@ type ClientFields = {
   id: string;
   body_weight_freq: 'none' | 'daily' | '3x' | 'weekly';
   photo_check_in_enabled: boolean;
+  /** IANA zone; null = server default. */
+  timezone?: string | null;
 };
 
 /**
@@ -32,8 +33,8 @@ type ClientFields = {
  * Workout weeks use Monday in schedule.ts; check-ins use Sunday here
  * deliberately — different cadence, different week anchor.
  */
-function weekStartSunday(now: Date): Date {
-  return startOfWeek(now, { weekStartsOn: 0 });
+function weekStartSundayIso(now: Date, tz: string | null | undefined): string {
+  return weekStartIsoIn(now, tz, 0);
 }
 
 export async function getCheckInStatus(client: ClientFields): Promise<CheckInStatus> {
@@ -50,7 +51,7 @@ export async function getCheckInStatus(client: ClientFields): Promise<CheckInSta
   const now = new Date();
 
   if (dailyWeight) {
-    const todayIso = formatISO(now, { representation: 'date' });
+    const todayIso = todayIsoIn(now, client.timezone);
     const { data } = await supa
       .from('check_ins')
       .select('date')
@@ -67,7 +68,7 @@ export async function getCheckInStatus(client: ClientFields): Promise<CheckInSta
     };
   }
 
-  const weekStartIso = formatISO(weekStartSunday(now), { representation: 'date' });
+  const weekStartIso = weekStartSundayIso(now, client.timezone);
   const { data: rows } = await supa
     .from('check_ins')
     .select('date')

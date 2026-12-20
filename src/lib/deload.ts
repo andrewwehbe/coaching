@@ -1,7 +1,7 @@
 import 'server-only';
 
-import { startOfWeek, formatISO } from 'date-fns';
-
+import { weekStartIsoIn } from './client-time';
+import { getClientTimezone } from './client-timezone';
 import { db } from './supabase';
 
 /**
@@ -40,9 +40,7 @@ export async function markDeloadWeek(
   at: Date = new Date(),
 ): Promise<DeloadMarkResult> {
   const supa = db();
-  const weekStart = formatISO(startOfWeek(at, { weekStartsOn: 1 }), {
-    representation: 'date',
-  });
+  const weekStart = weekStartIsoIn(at, await getClientTimezone(clientId));
 
   const { error: markErr } = await supa
     .from('client_deload_weeks')
@@ -67,9 +65,7 @@ export async function unmarkDeloadWeek(
   at: Date = new Date(),
 ): Promise<DeloadMarkResult> {
   const supa = db();
-  const weekStart = formatISO(startOfWeek(at, { weekStartsOn: 1 }), {
-    representation: 'date',
-  });
+  const weekStart = weekStartIsoIn(at, await getClientTimezone(clientId));
 
   const { error: unmarkErr } = await supa
     .from('client_deload_weeks')

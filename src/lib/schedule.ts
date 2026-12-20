@@ -1,7 +1,9 @@
 import 'server-only';
 
-import { startOfWeek, formatISO, differenceInCalendarDays } from 'date-fns';
+import { differenceInCalendarDays } from 'date-fns';
 
+import { weekStartDateIn, weekStartIsoIn } from './client-time';
+import { getClientTimezone } from './client-timezone';
 import { liveDays } from './live-days';
 import { db } from './supabase';
 
@@ -33,7 +35,9 @@ export type TodaySchedule = {
 export async function buildTodaySchedule(clientId: string): Promise<TodaySchedule> {
   const supa = db();
   const now = new Date();
-  const weekStart = startOfWeek(now, { weekStartsOn: 1 }); // Monday
+  // Monday 00:00 in the client's own time zone (server default when unset).
+  const tz = await getClientTimezone(clientId);
+  const weekStart = weekStartDateIn(now, tz);
 
   // thisWeek + recent only depend on clientId + dates, so we can run them
   // in parallel with the program lookup. days needs program.id, so it stays
@@ -41,7 +45,7 @@ export async function buildTodaySchedule(clientId: string): Promise<TodaySchedul
   const since = new Date(now);
   since.setDate(since.getDate() - 2);
 
-  const weekStartIso = formatISO(weekStart, { representation: 'date' });
+  const weekStartIso = weekStartIsoIn(now, tz);
 
   const [
     { data: program },

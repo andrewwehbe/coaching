@@ -19,7 +19,8 @@
  * null — the deload path is owned by Gate B / suggestions.ts).
  */
 import { NextResponse } from 'next/server';
-import { startOfWeek, formatISO } from 'date-fns';
+import { startOfWeek } from 'date-fns';
+import { isValidTimeZone, todayIsoIn, weekStartIsoIn } from '@/lib/client-time';
 
 import { db } from '@/lib/supabase';
 import { sendPushToCoach, sendPushToClient } from '@/lib/push';
@@ -77,7 +78,7 @@ async function handle(req: Request): Promise<NextResponse> {
 
   const { data: clients, error: clientsErr } = await supa
     .from('clients')
-    .select('id, name, weekly_day_target, body_weight_freq, photo_check_in_enabled, created_at')
+    .select('id, name, weekly_day_target, body_weight_freq, photo_check_in_enabled, created_at, timezone')
     .eq('active', true);
   if (clientsErr) {
     return NextResponse.json({ error: clientsErr.message }, { status: 500 });
@@ -98,6 +99,7 @@ async function handle(req: Request): Promise<NextResponse> {
             name: client.name,
             weeklyDayTarget: client.weekly_day_target,
             bodyWeightFreq: client.body_weight_freq,
+            timezone: isValidTimeZone(client.timezone) ? client.timezone : null,
             hasCheckIns:
               client.body_weight_freq !== 'none' ||
               client.photo_check_in_enabled === true,
@@ -194,12 +196,13 @@ async function runReminders(args: {
   weeklyDayTarget: number;
   bodyWeightFreq: string | null;
   hasCheckIns: boolean;
+  timezone?: string | null;
 }): Promise<number> {
   const supa = db();
   const now = new Date();
   const dow = now.getDay(); // 0=Sun, 6=Sat
-  const weekStart = startOfWeek(now, { weekStartsOn: 1 });
-  const weekStartIso = formatISO(weekStart, { representation: 'date' });
+  // This client's week and day, in their own time zone (server default when unset).
+  const weekStartIso = weekStartIsoIn(now, args.timezone);
   const sinceIso = new Date(Date.now() - REMINDER_DEDUP_HOURS * 3600 * 1000).toISOString();
 
   let sent = 0;
@@ -208,7 +211,7 @@ async function runReminders(args: {
   // Cron fires at 06:00 UTC = 09:00 Asia/Beirut. Skip if they already logged
   // weight today (by date), and suppress dup pushes via the 20h alert window.
   if (args.bodyWeightFreq === 'daily') {
-    const today = formatISO(now, { representation: 'date' });
+    const today = todayIsoIn(now, args.timezone);
     const { data: todayWeight } = await supa
       .from('check_ins')
       .select('id')
